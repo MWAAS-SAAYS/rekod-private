@@ -43,7 +43,6 @@ final class Opportunity extends Model
         'duration_months',
         'slots_total',
         'slots_filled',
-        'field_tags',
     ];
 
     /**
@@ -61,7 +60,6 @@ final class Opportunity extends Model
         'slots_total'   => 'integer',
         'slots_filled'  => 'integer',
         'slots_count'   => 'integer',
-        'field_tags'    => 'array',
         'location_type' => 'string',
         'created_at'    => 'datetime',
         'updated_at'    => 'datetime',
@@ -97,6 +95,16 @@ final class Opportunity extends Model
     public function applications(): HasMany
     {
         return $this->hasMany(Application::class, 'opportunity_id', 'id');
+    }
+
+    /**
+     * Get the field taxonomies associated with the opportunity.
+     *
+     * @return BelongsToMany<FieldTaxonomy, $this>
+     */
+    public function fieldTaxonomies(): BelongsToMany
+    {
+        return $this->belongsToMany(FieldTaxonomy::class, 'opportunity_field_taxonomy');
     }
 
     /**
@@ -166,6 +174,20 @@ final class Opportunity extends Model
     public function scopeWithFieldTags(Builder $query, array $tags): Builder
     {
         return $query->whereJsonContains('field_tags', $tags);
+    }
+
+    /**
+     * Scope a query to filter opportunities by field taxonomy ID.
+     *
+     * @param Builder<Opportunity> $query
+     * @param int $fieldId
+     * @return Builder<Opportunity>
+     */
+    public function scopeForField(Builder $query, int $fieldId): Builder
+    {
+        return $query->whereHas('fieldTaxonomies', function (Builder $q) use ($fieldId) {
+            $q->where('field_taxonomy.id', $fieldId);
+        });
     }
 
     /**

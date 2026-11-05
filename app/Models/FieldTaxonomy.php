@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
@@ -59,6 +60,16 @@ final class FieldTaxonomy extends Model
     public function children(): HasMany
     {
         return $this->hasMany(FieldTaxonomy::class, 'parent_id')->orderBy('display_order');
+    }
+
+    /**
+     * Get the opportunities associated with the field taxonomy.
+     *
+     * @return BelongsToMany<Opportunity, $this>
+     */
+    public function opportunities(): BelongsToMany
+    {
+        return $this->belongsToMany(Opportunity::class, 'opportunity_field_taxonomy');
     }
 
     public function scopeActive(Builder $query): Builder
