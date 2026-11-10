@@ -1,6 +1,7 @@
 
 <?php
 use App\Http\Controllers\StudentController;
+use App\Http\Controllers\LetterRequestController;
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\DailyReportController;
 use App\Http\Controllers\Auth\RegisteredUserController;
@@ -35,6 +36,13 @@ Route::middleware(['ensure.attachment.selected'])->group(function () {
 
         Route::post('/student/final-report', [StudentController::class, 'storeFinalReport'])->name('final-report.store');
             
+// Letter Requests
+        Route::get('/letter-requests', [LetterRequestController::class, 'index'])->name('letter-requests.index');
+        Route::get('/letter-requests/create', [LetterRequestController::class, 'create'])->name('letter-requests.create');
+        Route::post('/letter-requests', [LetterRequestController::class, 'draft'])->name('letter-requests.store');
+        Route::get('/letter-requests/{letterRequest}/edit', [LetterRequestController::class, 'edit'])->name('letter-requests.edit');
+        Route::get('/letter-requests/{letterRequest}', [LetterRequestController::class, 'show'])->name('letter-requests.show');
+        Route::post('/letter-requests/{letterRequest}/submit-hod', [LetterRequestController::class, 'submitForHodReview'])->name('letter-requests.submit-hod');
 
          
     });
