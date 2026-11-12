@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use App\Models\Company;
 
 final class User extends Authenticatable
 {
@@ -165,6 +166,16 @@ final class User extends Authenticatable
     public function lecturer(): HasOne
     {
         return $this->hasOne(Lecturer::class, 'user_id');
+    }
+
+    /**
+     * Get the company profile linked to this user.
+     *
+     * @return HasOne<Company, $this>
+     */
+    public function companyProfile(): HasOne
+    {
+        return $this->hasOne(Company::class, 'user_id');
     }
 
     /**

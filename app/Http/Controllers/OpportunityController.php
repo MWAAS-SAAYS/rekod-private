@@ -4,13 +4,14 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\FilterOpportunityRequest;
+use App\Models\Company;
 use App\Models\Opportunity;
 use App\Services\RegNoParser;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
-use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\View\View;
@@ -18,7 +19,7 @@ use Yajra\DataTables\Facades\DataTables;
 
 final class OpportunityController extends Controller
 {
-    public function index(Request $request): View|JsonResponse
+    public function index(FilterOpportunityRequest $request): View|JsonResponse
     {
         Gate::authorize('viewAny', Opportunity::class);
 
@@ -35,7 +36,18 @@ final class OpportunityController extends Controller
                 $query = Opportunity::query()
                     ->select(['id', 'company_id', 'title', 'location', 'expiry_date', 'link', 'is_paid', 'slots_count', 'program_code'])
                     ->with(['company:id,name'])
-                    ->whereDate('expiry_date', '>=', now());
+                    ->whereDate('expiry_date', '>=', now())
+                    // Only show opportunities from vetted (approved) companies
+                    ->whereHas('company', function (Builder $q): void {
+                        $q->whereHas('companyProfile', function (Builder $cq): void {
+                            $cq->where('vetting_status', 'approved');
+                        });
+                    });
+
+                // Apply field taxonomy filter using pivot table (whereHas)
+                if ($request->filled('field_taxonomy_id')) {
+                    $query->forField((int) $request->input('field_taxonomy_id'));
+                }
 
                 $regNo = $user?->reg_no ?? $user?->student?->reg_no;
                 if ($regNo) {
