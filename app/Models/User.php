@@ -19,6 +19,7 @@ final class User extends Authenticatable
     use Notifiable;
     public const ROLE_STUDENT = 'student';
     public const ROLE_INDUSTRY = 'industry';
+    public const ROLE_COMPANY = 'industry';
     public const ROLE_ADMIN = 'admin';
     public const ROLE_LECTURER = 'lecturer';
     public const ROLE_INDUSTRIAL_SUPERVISOR = 'industrial_supervisor';
