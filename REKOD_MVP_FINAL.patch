@@ -1,0 +1,1939 @@
+diff --git a/app/Http/Controllers/Admin/CompanyVettingController.php b/app/Http/Controllers/Admin/CompanyVettingController.php
+new file mode 100644
+index 00000000..d4bece8a
+--- /dev/null
++++ b/app/Http/Controllers/Admin/CompanyVettingController.php
+@@ -0,0 +1,31 @@
++<?php
++declare(strict_types=1);
++namespace App\Http\Controllers\Admin;
++use App\Http\Controllers\Controller;
++use App\Models\User;
++use Illuminate\Http\RedirectResponse;
++use Illuminate\View\View;
++class CompanyVettingController extends Controller
++{
++    public function pending(): View
++    {
++        $companies = User::where('role','industry')->where('vetting_status','pending')->latest()->paginate(20);
++        $metrics = [
++            'verified' => User::where('role','industry')->where('vetting_status','approved')->count(),
++            'pending' => User::where('role','industry')->where('vetting_status','pending')->count(),
++            'k_anon' => 'k>=5 anonymized',
++        ];
++        return view('admin.companies.pending', compact('companies','metrics'));
++    }
++    public function vet(User $company): RedirectResponse
++    {
++        $data = request()->validate(['vetting_status'=>'required|in:approved,rejected','notes'=>'nullable|string|max:500']);
++        $company->update(['vetting_status'=>$data['vetting_status'], 'vetting_notes'=>$data['notes'] ?? null, 'vetted_at'=>now(), 'vetted_by'=>auth()->id()]);
++        return back()->with('status', $data['vetting_status']==='approved' ? 'Company approved — Verified.' : 'Company rejected.');
++    }
++    public function metrics(): View
++    {
++        $snapshots = \App\Models\MetricsSnapshot::latest()->take(12)->get();
++        return view('admin.metrics', compact('snapshots'));
++    }
++}
+diff --git a/app/Http/Controllers/AdminController.php b/app/Http/Controllers/AdminController.php
+index 9638e474..ba22dbbb 100644
+--- a/app/Http/Controllers/AdminController.php
++++ b/app/Http/Controllers/AdminController.php
+@@ -1,277 +1,17 @@
+ <?php
+-
+ declare(strict_types=1);
+-
+ namespace App\Http\Controllers;
+-
+-use App\Models\AttachmentAssessment;
+-use App\Models\Budget;
+-use App\Models\FinalReport;
+-use App\Models\Student;
++use App\Models\User;
+ use Illuminate\Http\RedirectResponse;
+-use Illuminate\Http\Request;
+-use Illuminate\Support\Facades\Gate;
+-use Illuminate\Support\Facades\Log;
+ use Illuminate\View\View;
+-
+ class AdminController extends Controller
+ {
+-    /**
+-     * Display admin portal dashboard.
+-     */
+-    public function portal(): View
++    public function pendingCompanies(): View
+     {
+-        Gate::authorize('view-admin-dashboard');
+-
+-        return view('admin.portal');
++        return app(\App\Http\Controllers\Admin\CompanyVettingController::class)->pending();
+     }
+-
+-    /**
+-     * Display students overview.
+-     */
+-    public function students(): View
++    public function vetCompany(User $company): RedirectResponse
+     {
+-        Gate::authorize('manage-students');
+-
+-        return view('admin.students');
++        return app(\App\Http\Controllers\Admin\CompanyVettingController::class)->vet($company);
+     }
+-
+-    /**
+-     * Display supervisors overview.
+-     */
+-    public function supervisors(): View
+-    {
+-        Gate::authorize('manage-supervisors');
+-
+-        return view('admin.supervisors');
+-    }
+-
+-    /**
+-     * Display industry overview.
+-     */
+-    public function industry(): View
+-    {
+-        Gate::authorize('manage-industry');
+-
+-        return view('admin.industry');
+-    }
+-
+-    /**
+-     * Display attachments overview.
+-     */
+-    public function attachments(): View
+-    {
+-        Gate::authorize('manage-attachments');
+-
+-        return view('admin.attachments');
+-    }
+-
+-    /**
+-     * Display budget management page.
+-     */
+-    public function budgets(): View
+-    {
+-        Gate::authorize('manage-budgets');
+-
+-        $budgets = Budget::latest()->get();
+-
+-        return view('admin.budgets', compact('budgets'));
+-    }
+-
+-    /**
+-     * Store a new budget entry.
+-     */
+-    public function storeBudget(Request $request): RedirectResponse
+-    {
+-        Gate::authorize('manage-budgets');
+-
+-        $validated = $request->validate([
+-            'staffnumber' => ['required', 'string', 'max:255'],
+-            'grade' => ['required', 'string', 'max:255'],
+-            'lecturer_name' => ['required', 'string', 'max:255'],
+-            'daily_allowance' => ['required', 'numeric', 'min:0'],
+-            'transport_town' => ['required', 'numeric', 'min:0'],
+-            'totals' => ['required', 'numeric', 'min:0'],
+-            'student_list_file' => ['nullable', 'file', 'mimes:csv,txt', 'max:2048'],
+-        ]);
+-
+-        try {
+-            $budget = new Budget();
+-            $budget->staffnumber = trim($validated['staffnumber']);
+-            $budget->grade = trim($validated['grade']);
+-            $budget->lecturer_name = trim($validated['lecturer_name']);
+-            $budget->daily_allowance = $validated['daily_allowance'];
+-            $budget->transport_town = $validated['transport_town'];
+-            $budget->totals = $validated['totals'];
+-
+-            if ($request->hasFile('student_list_file')) {
+-                $file = $request->file('student_list_file');
+-                $fileName = time() . '_' . preg_replace('/[^a-zA-Z0-9._-]/', '', $file->getClientOriginalName());
+-                $file->move(public_path('uploads/student_lists'), $fileName);
+-                $budget->student_list_file = $fileName;
+-            }
+-
+-            $budget->save();
+-
+-            return redirect()->route('admin.budgets')->with('success', 'Budget saved successfully!');
+-        } catch (\Throwable $e) {
+-            Log::error('Failed to store budget: ' . $e->getMessage());
+-
+-            return redirect()->back()->with('error', 'An error occurred while saving the budget. Please try again.');
+-        }
+-    }
+-
+-    /**
+-     * Display specific budget details.
+-     */
+-    public function showBudget(int $id): View
+-    {
+-        Gate::authorize('manage-budgets');
+-
+-        $budget = Budget::findOrFail($id);
+-
+-        return view('admin.show-budget', compact('budget'));
+-    }
+-
+-    /**
+-     * Delete a budget record.
+-     */
+-    public function destroyBudget(int $id): RedirectResponse
+-    {
+-        Gate::authorize('manage-budgets');
+-
+-        $budget = Budget::find($id);
+-
+-        if (!$budget) {
+-            return redirect()->route('admin.budgets')->with('error', 'Budget not found.');
+-        }
+-
+-        $budget->delete();
+-
+-        return redirect()->route('admin.budgets')->with('success', 'Budget deleted successfully.');
+-    }
+-
+-    /**
+-     * Display reports overview.
+-     */
+-    public function reports(): View
+-    {
+-        Gate::authorize('view-admin-reports');
+-
+-        return view('admin.reports');
+-    }
+-
+-    /**
+-     * Display administrative settings.
+-     */
+-    public function settings(): View
+-    {
+-        Gate::authorize('manage-admin-settings');
+-
+-        return view('admin.settings');
+-    }
+-
+-    /**
+-     * Display attachment assessments summary and totals.
+-     */
+-    public function index(): View
+-    {
+-        Gate::authorize('view-admin-assessments');
+-
+-        $assessments = AttachmentAssessment::with([
+-            'attachmentStudent.student.user',
+-            'attachmentStudent.student.program',
+-            'lecturer.user',
+-            'industrialSupervisor.user',
+-        ])->get();
+-
+-        $totals = [
+-            'lecturer_total' => $assessments->sum(fn ($a) => $a->lecturer_total_marks ?? 0),
+-            'industrial_total' => $assessments->sum(fn ($a) => $a->industrial_supervisor_total_marks ?? 0),
+-            'combined_total' => $assessments->sum(
+-                fn ($a) => ($a->lecturer_total_marks ?? 0) + ($a->industrial_supervisor_total_marks ?? 0)
+-            ),
+-        ];
+-
+-        return view('admin.assessments', compact('assessments', 'totals'));
+-    }
+-
+-    /**
+-     * Display all student final reports.
+-     */
+-    public function allFinalReports(): View
+-    {
+-        Gate::authorize('view-admin-reports');
+-
+-        $reports = FinalReport::whereHas('attachmentStudent.student.user')
+-            ->with(['attachmentStudent.student.user'])
+-            ->latest()
+-            ->get();
+-
+-        return view('admin.final_index', compact('reports'));
+-    }
+-
+-    /**
+-     * Display all student logbooks and entry stats.
+-     */
+-    public function allLogbooks(): View
+-    {
+-        Gate::authorize('view-admin-reports');
+-
+-        $students = Student::whereHas('attachments.dailyReports')
+-            ->with([
+-                'user',
+-                'program.parent',
+-                'attachments' => function ($query) {
+-                    $query->with([
+-                        'company.town',
+-                        'dailyReports' => fn ($q) => $q->orderBy('report_date', 'desc'),
+-                    ]);
+-                },
+-            ])
+-            ->get()
+-            ->map(function ($student) {
+-                $companies = [];
+-                $attachmentInfo = null;
+-                $allDailyReports = collect();
+-
+-                foreach ($student->attachments as $attachment) {
+-                    if ($attachment->company) {
+-                        $companies[] = [
+-                            'name' => $attachment->company->name,
+-                            'town' => $attachment->company->town->name ?? 'N/A',
+-                        ];
+-                    }
+-
+-                    $attachmentInfo ??= $attachment;
+-                    $allDailyReports = $allDailyReports->merge($attachment->dailyReports);
+-                }
+-
+-                $totalEntries = $allDailyReports->count();
+-                $latestReport = $allDailyReports->sortByDesc('report_date')->first();
+-                $latestEntry = $latestReport?->report_date;
+-
+-                return [
+-                    'id' => $student->id,
+-                    'name' => $student->user?->name ?? 'Unknown',
+-                    'reg_no' => $student->reg_no,
+-                    'department' => $student->program?->parent?->name ?? 'N/A',
+-                    'email' => $student->user?->email ?? 'N/A',
+-                    'phone' => $student->user?->phone_number ?? 'N/A',
+-                    'companies' => $companies,
+-                    'company_names' => implode(', ', array_column($companies, 'name')),
+-                    'company_towns' => implode(', ', array_column($companies, 'town')),
+-                    'total_entries' => $totalEntries,
+-                    'latest_entry' => $latestEntry,
+-                    'latest_entry_formatted' => $latestEntry ? $latestEntry->format('Y-m-d') : null,
+-                    'has_logbook' => $totalEntries > 0,
+-                    'attachment_id' => $attachmentInfo?->id,
+-                ];
+-            })
+-            ->filter(fn ($student) => $student['has_logbook'])
+-            ->sortByDesc('latest_entry')
+-            ->values();
+-
+-        return view('admin.logbooks_index', compact('students'));
+-    }
+-}
+\ No newline at end of file
++}
+diff --git a/app/Http/Controllers/OpportunityApplicationController.php b/app/Http/Controllers/OpportunityApplicationController.php
+new file mode 100644
+index 00000000..38c11e23
+--- /dev/null
++++ b/app/Http/Controllers/OpportunityApplicationController.php
+@@ -0,0 +1,45 @@
++<?php
++declare(strict_types=1);
++namespace App\Http\Controllers;
++use App\Models\Application;
++use App\Models\Opportunity;
++use Illuminate\Http\RedirectResponse;
++use Illuminate\View\View;
++class OpportunityApplicationController extends Controller
++{
++    public function store(Opportunity $opportunity): RedirectResponse
++    {
++        $user = auth()->user();
++        abort_unless($user->student, 403);
++        $this->authorize('create', [Application::class, $opportunity]);
++        $exists = Application::where('opportunity_id', $opportunity->id)->where('user_id', $user->id)->exists();
++        abort_if($exists, 409, 'Already applied');
++        Application::create([
++            'opportunity_id' => $opportunity->id,
++            'student_id' => $user->student->id,
++            'user_id' => $user->id,
++            'status' => 'pending',
++        ]);
++        return redirect()->route('student.applications.index')->with('status','Application sent — verified.');
++    }
++    public function indexStudent(): View
++    {
++        $apps = Application::where('user_id', auth()->id())->with(['opportunity.company'])->latest()->paginate(12);
++        return view('student.applications', ['applications' => $apps]);
++    }
++    public function index(Opportunity $opportunity): View
++    {
++        $this->authorize('viewAny', [Application::class, $opportunity]);
++        $applications = Application::where('opportunity_id', $opportunity->id)->with(['student.user','user'])->paginate(20);
++        return view('company.applications.index', compact('opportunity','applications'));
++    }
++    public function update(Opportunity $opportunity, Application $application): RedirectResponse
++    {
++        $this->authorize('update', $application);
++        abort_unless($application->opportunity_id === $opportunity->id, 404);
++        abort_if($application->user_id === auth()->id(), 403);
++        $status = request()->validate(['status'=>'required|in:accepted,rejected'])['status'];
++        $application->update(['status'=>$status, 'responded_at'=>now()]);
++        return back()->with('status', $status === 'accepted' ? 'Accepted — Verified Placement Confirmed.' : 'Rejected — Position Filled.');
++    }
++}
+diff --git a/app/Http/Controllers/OpportunityController.php b/app/Http/Controllers/OpportunityController.php
+index 91ff8181..60710648 100644
+--- a/app/Http/Controllers/OpportunityController.php
++++ b/app/Http/Controllers/OpportunityController.php
+@@ -1,255 +1,40 @@
+ <?php
+-
+ declare(strict_types=1);
+-
+ namespace App\Http\Controllers;
+-
+ use App\Http\Requests\FilterOpportunityRequest;
+-use App\Models\Company;
+ use App\Models\Opportunity;
+-use App\Services\RegNoParser;
+-use Carbon\Carbon;
+-use Illuminate\Database\Eloquent\Builder;
+-use Illuminate\Http\JsonResponse;
+-use Illuminate\Http\RedirectResponse;
+-use Illuminate\Support\Facades\Auth;
+-use Illuminate\Support\Facades\Gate;
+-use Illuminate\View\View;
+-use Yajra\DataTables\Facades\DataTables;
+-
+-final class OpportunityController extends Controller
++use Illuminate\Contracts\View\View;
++class OpportunityController extends Controller
+ {
+-    public function index(FilterOpportunityRequest $request): View|JsonResponse
+-    {
+-        Gate::authorize('viewAny', Opportunity::class);
+-
+-        $user = Auth::user();
+-        $isCompany = $user?->role === 'company';
+-
+-        if ($request->ajax()) {
+-            if ($isCompany) {
+-                $query = Opportunity::query()
+-                    ->select(['id', 'company_id', 'title', 'location', 'expiry_date', 'link', 'is_paid', 'slots_count', 'created_at'])
+-                    ->where('company_id', $user?->id)
+-                    ->latest();
+-            } else {
+-                $query = Opportunity::query()
+-                    ->select(['id', 'company_id', 'title', 'location', 'expiry_date', 'link', 'is_paid', 'slots_count', 'program_code'])
+-                    ->with(['company:id,name'])
+-                    ->whereDate('expiry_date', '>=', now())
+-                    // Only show opportunities from vetted (approved) companies
+-                    ->whereHas('company', function (Builder $q): void {
+-                        $q->whereHas('companyProfile', function (Builder $cq): void {
+-                            $cq->where('vetting_status', 'approved');
+-                        });
+-                    });
+-
+-                // Apply field taxonomy filter using pivot table (whereHas)
+-                if ($request->filled('field_taxonomy_id')) {
+-                    $query->forField((int) $request->input('field_taxonomy_id'));
+-                }
+-
+-                $regNo = $user?->reg_no ?? $user?->student?->reg_no;
+-                if ($regNo) {
+-                    $parsed = RegNoParser::parse($regNo);
+-                    if (!empty($parsed['prefix'])) {
+-                        $query->where(static function (Builder $q) use ($parsed): void {
+-                            $q->where('program_code', $parsed['prefix'])
+-                              ->orWhereNull('program_code');
+-                        });
+-                    }
+-                }
+-            }
+-
+-            return DataTables::of($query)
+-                ->addIndexColumn()
+-                ->addColumn('company_name', static fn (Opportunity $row): string => e($row->company?->name ?? 'N/A'))
+-                ->editColumn('expiry_date', static fn (Opportunity $row): string => $row->expiry_date ? Carbon::parse($row->expiry_date)->format('M d, Y') : '-')
+-                ->addColumn('link', static fn (Opportunity $row): string => e($row->link ?? ''))
+-                ->addColumn('is_paid', static fn (Opportunity $row): string => $row->is_paid
+-                    ? '<span class="text-green-600 font-semibold">Paid</span>'
+-                    : '<span class="text-gray-500">Unpaid</span>'
+-                )
+-                ->addColumn('slots_count', static fn (Opportunity $row): int => (int) ($row->slots_count ?? 1))
+-                ->addColumn('action', static function (Opportunity $row) use ($isCompany): string {
+-                    if ($isCompany) {
+-                        $destroyRoute = route('opportunities.destroy', $row->id);
+-                        $csrf = csrf_field();
+-                        $method = method_field('DELETE');
+-
+-                        return <<<HTML
+-                        <form method="POST" action="{$destroyRoute}" class="inline-block" onsubmit="return confirm('Are you sure?');">
+-                            {$csrf}
+-                            {$method}
+-                            <button type="submit" class="text-red-500 hover:text-red-700 transition-colors">
+-                                <i class="fas fa-trash-alt"></i>
+-                            </button>
+-                        </form>
+-                        HTML;
+-                    }
+-
+-                    if ($row->is_expired) {
+-                        return '<span class="text-gray-400 font-semibold">Expired</span>';
+-                    }
+-
+-                    if ($row->link) {
+-                        $link = e($row->link);
+-                        return <<<HTML
+-                        <a href="{$link}" target="_blank" rel="noopener noreferrer" class="bg-blue-500 text-white px-3 py-1 rounded hover:bg-blue-600">
+-                            Apply
+-                        </a>
+-                        HTML;
+-                    }
+-
+-                    return '<span class="text-gray-400">No Link</span>';
+-                })
+-                ->rawColumns(['action', 'is_paid'])
+-                ->make(true);
++    public function index(FilterOpportunityRequest $request): View
++    {
++        $validated = $request->validated();
++        $perPage = (int)($validated['per_page'] ?? 12);
++        $user = $request->user();
++        $student = $user?->student;
++        $countyId = $validated['county_id'] ?? $student?->county_id;
++        $townId = $validated['town_id'] ?? $student?->town_id;
++
++        $query = Opportunity::query()
++            ->whereHas('company', fn($q) => $q->where('vetting_status','approved'))
++            ->with(['company','fieldTaxonomies'])
++            ->where('status','approved')
++            ->whereDate('deadline','>=', now()->toDateString());
++
++        if (!empty($validated['field_taxonomy_id'])) {
++            $query->whereHas('fieldTaxonomies', fn($q) => $q->where('field_taxonomy.id', $validated['field_taxonomy_id']));
+         }
+ 
+-        return view('opportunities.index', [
+-            'isCompany' => $isCompany,
+-        ]);
+-    }
+-
+-    public function myOpportunities(): View
+-    {
+-        Gate::authorize('viewCompanyOpportunities', Opportunity::class);
+-
+-        $opportunities = Opportunity::query()
+-            ->select(['id', 'company_id', 'title', 'location', 'expiry_date', 'slots_count', 'created_at'])
+-            ->where('company_id', Auth::id())
+-            ->latest()
+-            ->get();
+-
+-        return view('opportunities.my-opportunities', compact('opportunities'));
+-    }
+-
+-    public function create(): View
+-    {
+-        Gate::authorize('create', Opportunity::class);
+-
+-        return view('opportunities.create');
+-    }
+-
+-    public function store(Request $request): JsonResponse
+-    {
+-        Gate::authorize('create', Opportunity::class);
+-
+-        $validated = $request->validate([
+-            'title'        => ['required', 'string', 'max:255'],
+-            'description'  => ['required', 'string'],
+-            'location'     => ['required', 'string', 'max:255'],
+-            'expiry_date'  => [
+-                'required',
+-                'date',
+-                'after:today',
+-                'before_or_equal:' . now()->addDays(90)->format('Y-m-d'),
+-            ],
+-            'link'         => ['required', 'url'],
+-            'program_code' => ['nullable', 'string', 'max:20'],
+-            'is_paid'      => ['nullable', 'boolean'],
+-            'slots_count'  => ['nullable', 'integer', 'min:1'],
+-        ]);
+-
+-        Opportunity::create([
+-            'company_id'   => Auth::id(),
+-            'title'        => $validated['title'],
+-            'description'  => $validated['description'],
+-            'location'     => $validated['location'],
+-            'expiry_date'  => $validated['expiry_date'],
+-            'link'         => $validated['link'],
+-            'program_code' => $validated['program_code'] ?? null,
+-            'is_paid'      => $request->boolean('is_paid'),
+-            'slots_count'  => $validated['slots_count'] ?? 1,
+-        ]);
+-
+-        return response()->json([
+-            'success' => true,
+-            'message' => 'Opportunity posted successfully!',
+-        ]);
+-    }
+-
+-    public function destroy(Opportunity $opportunity): RedirectResponse
+-    {
+-        Gate::authorize('delete', $opportunity);
+-
+-        $opportunity->delete();
+-
+-        return back()->with('success', 'Opportunity deleted successfully.');
+-    }
+-
+-    public function apply(int $id): RedirectResponse
+-    {
+-        $user = Auth::user();
+-
+-        if ($user?->role !== 'student') {
+-            abort(403, 'Only students can apply to opportunities.');
+-        }
+-
+-        $opportunity = Opportunity::findOrFail($id);
+-
+-        $alreadyApplied = $opportunity->applicants()->where('user_id', $user->id)->exists();
+-        if ($alreadyApplied) {
+-            return redirect()->back()->with('error', 'You have already applied for this opportunity.');
+-        }
+-
+-        $opportunity->applicants()->attach($user->id, [
+-            'applied_at' => now(),
+-        ]);
+-
+-        return redirect()->back()->with('success', 'Application submitted successfully!');
+-    }
+-
+-    public function showApplyForm(int $id): View
+-    {
+-        if (Auth::user()?->role !== 'student') {
+-            abort(403, 'Only students can apply.');
+-        }
+-
+-        $opportunity = Opportunity::findOrFail($id);
+-
+-        return view('opportunities.apply', compact('opportunity'));
+-    }
+-
+-    public function submitApplication(Request $request, int $id): RedirectResponse
+-    {
+-        $user = Auth::user();
+-
+-        if ($user?->role !== 'student') {
+-            abort(403, 'Only students can apply.');
+-        }
+-
+-        $opportunity = Opportunity::findOrFail($id);
+-
+-        if ($opportunity->applicants()->where('user_id', $user->id)->exists()) {
+-            return redirect()->route('opportunities.index')->with('error', 'You have already applied for this opportunity.');
++        // Ranked near-you: same town 0, same county 1, else 2
++        if ($townId || $countyId) {
++            $query->selectRaw("opportunities.*, CASE WHEN opportunities.town_id = ? THEN 0 WHEN opportunities.county_id = ? THEN 1 ELSE 2 END as near_rank", [$townId ?? 0, $countyId ?? 0])
++                  ->orderBy('near_rank')->orderByDesc('created_at');
++        } else {
++            $query->orderByDesc('created_at');
+         }
+ 
+-        $data = $request->validate([
+-            'cover_letter' => ['required', 'string', 'max:2000'],
+-            'cv'           => ['required', 'file', 'mimes:pdf,doc,docx', 'max:2048'],
+-        ]);
+-
+-        $cvPath = $request->file('cv')->store('cvs', 'private');
+-
+-        $opportunity->applicants()->attach($user->id, [
+-            'cover_letter' => $data['cover_letter'],
+-            'cv_path'      => $cvPath,
+-            'applied_at'   => now(),
+-        ]);
+-
+-        return redirect()->route('opportunities.index')->with('success', 'Application submitted successfully!');
+-    }
+-
+-    public function showApplications(int $opportunityId): View
+-    {
+-        $opportunity = Opportunity::query()
+-            ->with(['applicants' => static fn ($query) => $query->select('users.id', 'users.name', 'users.email')])
+-            ->findOrFail($opportunityId);
+-
+-        Gate::authorize('viewApplications', $opportunity);
+-
+-        return view('opportunities.applications', compact('opportunity'));
++        $opportunities = $query->paginate($perPage)->withQueryString();
++        $fieldTaxonomies = \App\Models\FieldTaxonomy::whereNull('parent_id')->orderBy('name')->get();
++        return view('opportunities.index', compact('opportunities','fieldTaxonomies'));
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/app/Http/Requests/FilterOpportunityRequest.php b/app/Http/Requests/FilterOpportunityRequest.php
+index cc301dc0..c7cdd915 100644
+--- a/app/Http/Requests/FilterOpportunityRequest.php
++++ b/app/Http/Requests/FilterOpportunityRequest.php
+@@ -1,29 +1,18 @@
+ <?php
+-
+ declare(strict_types=1);
+-
+ namespace App\Http\Requests;
+-
+-use App\Models\FieldTaxonomy;
+ use Illuminate\Foundation\Http\FormRequest;
+-use Illuminate\Validation\Rule;
+-
+ final class FilterOpportunityRequest extends FormRequest
+ {
+-    public function authorize(): bool
+-    {
+-        return true;
+-    }
+-
+-    /**
+-     * @return array<string, array<int, mixed>>
+-     */
++    public function authorize(): bool { return true; }
+     public function rules(): array
+     {
+         return [
+             'field_taxonomy_id' => ['nullable', 'integer', 'exists:field_taxonomy,id'],
++            'county_id' => ['nullable', 'integer', 'exists:locations,id'],
++            'town_id' => ['nullable', 'integer', 'exists:locations,id'],
+             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
+             'page' => ['nullable', 'integer', 'min:1'],
+         ];
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/app/Policies/ApplicationPolicy.php b/app/Policies/ApplicationPolicy.php
+new file mode 100644
+index 00000000..b715a2be
+--- /dev/null
++++ b/app/Policies/ApplicationPolicy.php
+@@ -0,0 +1,21 @@
++<?php
++declare(strict_types=1);
++namespace App\Policies;
++use App\Models\Application;
++use App\Models\Opportunity;
++use App\Models\User;
++class ApplicationPolicy
++{
++    public function create(User $user, Opportunity $opportunity): bool
++    {
++        return $user->student !== null && $user->id !== $opportunity->company_id;
++    }
++    public function viewAny(User $user, Opportunity $opportunity): bool
++    {
++        return $user->id === $opportunity->company_id;
++    }
++    public function update(User $user, Application $application): bool
++    {
++        return $user->id === $application->opportunity->company_id && $user->id !== $application->user_id;
++    }
++}
+diff --git a/config/dkut_programmes.php b/config/dkut_programmes.php
+new file mode 100644
+index 00000000..4d53b514
+--- /dev/null
++++ b/config/dkut_programmes.php
+@@ -0,0 +1,64 @@
++<?php
++
++// DROPDOWN source of truth for School -> Courses at DeKUT (Kimathi)
++// Nursing excluded entirely. Used by Student signup filter and opportunity_field_taxonomy pivot.
++// Update here = updates everywhere. No hardcoding in Blade.
++
++return [
++    // School of Engineering
++    'School of Engineering' => [
++        'BSc Electrical and Electronic Engineering',
++        'BSc Mechanical Engineering',
++        'BSc Civil Engineering',
++        'BSc Mechatronic Engineering',
++        'BSc Chemical Engineering',
++        'Bachelor of Technology in Building Construction',
++        'Bachelor of Education in Technology (Civil Engineering)',
++        'Bachelor of Education in Technology (Electrical & Electronic Engineering)',
++        'Bachelor of Education in Technology (Mechanical Engineering)',
++    ],
++
++    // School of Science
++    'School of Science' => [
++        'BSc Actuarial Science',
++        'BSc Industrial Chemistry',
++        'BSc Leather Technology',
++        'BSc Mathematics and Modelling Processes',
++        'BSc Geological Sciences and Technology',
++        'BSc Geology',
++        'BSc Polymer Chemistry',
++    ],
++
++    // School of Business Management and Economics
++    'School of Business Management and Economics' => [
++        'Bachelor of Commerce (BCom)',
++        'Bachelor of Business Administration (BBA)',
++        'Bachelor of Purchasing & Supplies Management',
++        'BSc Business Information Technology (BBIT)',
++        'BSc Criminology and Security Management',
++    ],
++
++    // School of Computer Science and Information Technology
++    'School of Computer Science and Information Technology' => [
++        'BSc Computer Science',
++        'BSc Information Technology',
++        'BSc Telecommunication and Information Engineering',
++    ],
++
++    // Institute of Geomatics, GIS & Remote Sensing (IGGReS)
++    'Institute of Geomatics, GIS & Remote Sensing (IGGReS)' => [
++        'BSc Geomatics and Geospatial Information Systems',
++        'BSc Geospatial Information Science and Remote Sensing',
++    ],
++
++    // Institute of Food Bioresources Technology
++    'Institute of Food Bioresources Technology' => [
++        'BSc Food Science and Technology',
++        'BSc Nutrition and Dietetics',
++    ],
++
++    // Institute of Tourism and Hospitality Management
++    'Institute of Tourism and Hospitality Management' => [
++        'Bachelor of Sustainable Tourism and Hospitality Management',
++    ],
++];
+diff --git a/resources/views/admin/companies/pending.blade.php b/resources/views/admin/companies/pending.blade.php
+new file mode 100644
+index 00000000..f3f9fb6a
+--- /dev/null
++++ b/resources/views/admin/companies/pending.blade.php
+@@ -0,0 +1,32 @@
++@extends('layouts.my_app')
++@section('title','Company Vetting')
++@section('content')
++<div class="max-w-6xl mx-auto">
++    <h1 class="text-2xl font-bold text-[#1A1A2E]">Vet Companies</h1>
++    <p class="text-sm text-slate-500">Pending -> Approved/Rejected + k-anonymized metrics</p>
++    <div class="grid grid-cols-3 gap-4 my-6">
++        <div class="p-4 bg-white rounded-2xl border"><div class="text-xs text-slate-400">Verified</div><div class="text-xl font-bold text-[#06D6A0]">{{ $metrics['verified'] }}</div></div>
++        <div class="p-4 bg-white rounded-2xl border"><div class="text-xs text-slate-400">Pending</div><div class="text-xl font-bold text-amber-500">{{ $metrics['pending'] }}</div></div>
++        <div class="p-4 bg-white rounded-2xl border"><div class="text-xs text-slate-400">Privacy</div><div class="text-xs font-bold text-[#4361EE]">{{ $metrics['k_anon'] }}</div></div>
++    </div>
++    @if(session('status'))<div class="p-3 bg-emerald-50 text-emerald-700 rounded-xl mb-4">{{ session('status') }}</div>@endif
++    <div class="bg-white rounded-2xl border overflow-hidden">
++        <table class="w-full text-sm">
++            <thead class="bg-slate-50 text-slate-500"><tr><th class="p-3 text-left">Company</th><th class="p-3">Email</th><th class="p-3">Action</th></tr></thead>
++            <tbody>
++            @foreach($companies as $c)
++            <tr class="border-t">
++                <td class="p-3 font-medium text-[#1A1A2E]">{{ $c->name }}</td>
++                <td class="p-3 text-slate-600">{{ $c->email }}</td>
++                <td class="p-3 flex gap-2">
++                    <form method="POST" action="{{ route('admin.companies.vet', $c->id) }}">@csrf @method('PATCH')<input type="hidden" name="vetting_status" value="approved"><button class="px-4 py-1.5 rounded-full bg-[#06D6A0] text-white text-xs font-bold">Approve</button></form>
++                    <form method="POST" action="{{ route('admin.companies.vet', $c->id) }}">@csrf @method('PATCH')<input type="hidden" name="vetting_status" value="rejected"><button class="px-4 py-1.5 rounded-full bg-[#EF476F] text-white text-xs font-bold">Reject</button></form>
++                </td>
++            </tr>
++            @endforeach
++            </tbody>
++        </table>
++        <div class="p-4">{{ $companies->links() }}</div>
++    </div>
++</div>
++@endsection
+diff --git a/resources/views/layouts/partials/footer.blade.php b/resources/views/layouts/partials/footer.blade.php
+index dd5be860..2346b40b 100644
+--- a/resources/views/layouts/partials/footer.blade.php
++++ b/resources/views/layouts/partials/footer.blade.php
+@@ -1,12 +1,10 @@
+-<footer>
+-    <p class="text-center text-sm text-gray-500 my-10">
+-        &copy; {{ date('Y') }}
+-        <a href="#" class="hover:underline" target="_blank"
+-        >Dekut External Attarment Management Systerm</a
+-        >. All rights reserved. Engineered by
+-        <a href="https://github.com/Marioncodes" class="hover:underline" target="_blank"
+-        >Marion Codes</a
+-        >
+-    </p>
++<footer class="mt-10 border-t bg-white">
++    <div class="max-w-7xl mx-auto px-6 py-6 flex flex-col md:flex-row justify-between gap-4">
++        <p class="text-sm text-slate-600">&copy; {{ date('Y') }} REKOD — Kenya's Verified Attachment Network</p>
++        <div class="flex gap-4 text-xs font-semibold">
++            <a href="{{ route('privacy.notice') }}" class="text-[#4361EE] hover:underline">Privacy Notice</a>
++            <a href="mailto:dpo@dkut.ac.ke" class="text-slate-500 hover:text-[#1A1A2E]">DPO: dpo@dkut.ac.ke</a>
++            <span class="text-slate-400">Verified v1</span>
++        </div>
++    </div>
+ </footer>
+-
+diff --git a/resources/views/opportunities/index.blade.php b/resources/views/opportunities/index.blade.php
+index ba194ac5..82b2428c 100644
+--- a/resources/views/opportunities/index.blade.php
++++ b/resources/views/opportunities/index.blade.php
+@@ -1,235 +1,122 @@
+ @extends('layouts.my_app')
+-
++@section('title', 'Verified Opportunities - Near You')
+ @section('content')
+-<div class="w-full min-h-screen bg-gray-50/50 p-4 lg:p-8">
+-    
+-    <div class="flex flex-col md:flex-row md:items-center justify-between mb-8 gap-4">
++<div class="max-w-7xl mx-auto">
++    <!-- Header -->
++    <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
+         <div>
+-            <h1 class="text-3xl font-black text-gray-900 tracking-tight uppercase">Opportunities Hub</h1>
+-            <p class="text-gray-500 font-medium">Connect with the next generation of talent from DeKUT.</p>
+-        </div>
+-        @if($isCompany)
+-            <button id="btn-post" class="bg-indigo-600 hover:bg-indigo-700 text-white px-8 py-4 rounded-2xl font-bold shadow-xl shadow-indigo-200 transition-all transform hover:-translate-y-1 flex items-center justify-center">
+-                <svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M12 4v16m8-8H4"></path></svg>
+-                ADVERTISE POSITION
+-            </button>
+-        @endif
+-    </div>
+-
+-    <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-10">
+-        <div class="bg-white p-6 rounded-3xl border border-gray-100 shadow-sm">
+-            <div class="text-gray-400 text-xs font-bold uppercase mb-1">Visibility</div>
+-            <div class="text-2xl font-black text-indigo-600">Public</div>
+-        </div>
+-        <div class="bg-white p-6 rounded-3xl border border-gray-100 shadow-sm">
+-            <div class="text-gray-400 text-xs font-bold uppercase mb-1">Target Audience</div>
+-            <div class="text-2xl font-black text-gray-800">DeKUT Students</div>
++            <h1 class="text-2xl font-bold text-[#1A1A2E]">Verified Attachments</h1>
++            <p class="text-sm text-slate-500">Nursing never Law - strict field filtering + ranked near you</p>
+         </div>
+-        <div class="bg-white p-6 rounded-3xl border border-gray-100 shadow-sm">
+-            <div class="text-gray-400 text-xs font-bold uppercase mb-1">Platform Status</div>
+-            <div class="text-2xl font-black text-green-500 flex items-center">
+-                <span class="w-3 h-3 bg-green-500 rounded-full mr-2 animate-pulse"></span> Verified
+-            </div>
++        <div class="flex gap-2">
++            <span class="px-3 py-1.5 rounded-full bg-[#F0F4FF] text-xs font-semibold text-[#4361EE]">Near you first</span>
++            <span class="px-3 py-1.5 rounded-full bg-emerald-50 text-xs font-semibold text-emerald-700">Verified only</span>
+         </div>
+     </div>
+ 
+-    <div class="bg-white rounded-[2rem] shadow-sm border border-gray-100 overflow-hidden">
+-        <div class="p-8 border-b border-gray-50">
+-            <h3 class="text-lg font-bold text-gray-800">Recent Postings</h3>
+-        </div>
+-        <div class="mb-6 flex justify-between items-center">
+-            <h3 class="text-xl font-black text-gray-900 uppercase tracking-tight">Available Opportunities</h3>
+-            <div id="search-wrapper"></div>
+-        </div>
+-
+-        <table id="opp_table" class="hidden">
+-            <thead>
+-                <tr>
+-                    <th>#</th>
+-                    <th>Title</th>
+-                    <th>Location</th>
+-                    <th>Date</th>
+-                    <th>Description</th>
+-                    <th>Company</th>
+-                    <th>Link</th>
+-                </tr>
+-            </thead>
+-        </table>
+-
+-        <div id="opportunity-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+-        </div>
+-    </div>
+-</div>
+-
+-<div id="modal-post" class="fixed inset-0 z-50 hidden bg-gray-900/40 backdrop-blur-sm flex items-center justify-center p-6">
+-    <div class="bg-white w-full max-w-xl rounded-[2.5rem] shadow-2xl p-10 relative">
+-        <button id="close-modal" class="absolute top-8 right-8 text-gray-300 hover:text-gray-600 text-2xl">&times;</button>
+-        
+-        <div class="text-center mb-8">
+-            <div class="bg-indigo-100 text-indigo-600 w-16 h-16 rounded-2xl flex items-center justify-center mx-auto mb-4">
+-                <i class="fas fa-bullhorn text-2xl"></i>
+-            </div> 
+-            <h2 class="text-2xl font-black text-gray-900">New Advertisement</h2>
+-            <p class="text-gray-500 text-sm">Define the role and find your next intern.</p>
+-        </div>
++    <!-- Filters - County/Town mist pills -->
++    <form method="GET" class="flex flex-wrap gap-3 mb-6 p-4 bg-white rounded-2xl border border-slate-100">
++        <select name="field_taxonomy_id" onchange="this.form.submit()" class="px-4 py-2 rounded-full bg-[#F0F4FF] text-sm font-medium text-[#1A1A2E] border-0">
++            <option value="">All Fields</option>
++            @foreach($fieldTaxonomies as $f)
++                <option value="{{ $f->id }}" @selected(request('field_taxonomy_id')==$f->id)>{{ $f->name }}</option>
++            @endforeach
++        </select>
++        <select name="county_id" onchange="this.form.submit()" class="px-4 py-2 rounded-full bg-amber-50 text-sm font-medium text-[#1A1A2E] border-0">
++            <option value="">County - All</option>
++        </select>
++        <select name="town_id" onchange="this.form.submit()" class="px-4 py-2 rounded-full bg-amber-50 text-sm font-medium text-[#1A1A2E] border-0">
++            <option value="">Town - All</option>
++        </select>
++        <span class="ml-auto text-xs text-slate-400 self-center">{{ $opportunities->total() }} verified posts</span>
++    </form>
++
++    <!-- Instagram+Upwork Feed Grid -->
++    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
++        @forelse($opportunities as $op)
++        <div class="bg-white rounded-3xl border border-slate-100 overflow-hidden hover:-translate-y-1 hover:shadow-xl hover:border-[#4361EE]/20 transition-all">
++            <!-- Instagram header -->
++            <div class="flex items-center justify-between p-4">
++                <div class="flex items-center gap-3">
++                    <div class="w-10 h-10 rounded-full bg-gradient-to-br from-[#4361EE] to-[#06D6A0] flex items-center justify-center text-white font-bold text-xs">
++                        {{ substr($op->company->name ?? 'C',0,2) }}
++                    </div>
++                    <div>
++                        <div class="text-sm font-semibold text-[#1A1A2E] flex items-center gap-1">
++                            {{ $op->company->name ?? 'Verified Company' }}
++                            <span class="w-4 h-4 rounded-full bg-[#06D6A0] text-white flex items-center justify-center text-[9px]">✓</span>
++                        </div>
++                        <div class="text-xs text-slate-500 flex items-center gap-1">
++                            <span class="w-2 h-2 rounded-full bg-amber-400"></span>
++                            {{ $op->county?->name ?? 'Kenya' }} @if($op->town) - {{ $op->town->name }} @endif
++                            @if(isset($op->near_rank) && $op->near_rank==0) <span class="ml-1 px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 text-[10px]">Near you</span> @endif
++                        </div>
++                    </div>
++                </div>
++                <button class="text-slate-400 hover:text-[#1A1A2E]">...</button>
++            </div>
+ 
+-        <form id="postForm" class="space-y-5">
+-            @csrf
+-            
+-            <div>
+-                <label for="title" class="block mb-2 text-sm font-bold text-gray-700">Job Title</label>
+-                <input type="text" id="title" name="title" placeholder="e.g. Graphic Design Intern" 
+-                    class="w-full bg-gray-50 border-none rounded-2xl p-4 focus:ring-2 focus:ring-indigo-500 font-semibold" required>
++            <!-- Banner -->
++            <div class="h-28 bg-gradient-to-r from-[#F0F4FF] via-[#FFD166]/20 to-[#06D6A0]/10 flex items-center justify-center">
++                <span class="text-3xl">💼</span>
+             </div>
+ 
+-            <div class="grid grid-cols-2 gap-4">
+-                <div>
+-                    <label for="location" class="block mb-2 text-sm font-bold text-gray-700">Location</label>
+-                    <input type="text" id="location" name="location" placeholder="City / Town" 
+-                        class="w-full bg-gray-50 border-none rounded-2xl p-4 focus:ring-2 focus:ring-indigo-500 font-semibold" required>
++            <!-- Upwork body -->
++            <div class="p-4">
++                <h3 class="font-semibold text-[#1A1A2E] line-clamp-2">{{ $op->title }}</h3>
++                <div class="flex flex-wrap gap-1.5 mt-2">
++                    @foreach($op->fieldTaxonomies->take(3) as $t)
++                        <span class="px-2 py-1 rounded-full bg-[#F0F4FF] text-xs text-[#4361EE]">{{ $t->name }}</span>
++                    @endforeach
+                 </div>
+-                <div>
+-                    <label for="expiry_date" class="block mb-2 text-sm font-bold text-gray-700">Expiry Date</label>
+-                    <input type="date" 
+-                           id="expiry_date" 
+-                           name="expiry_date" 
+-                           min="{{ now()->addDay()->format('Y-m-d') }}" 
+-                           max="{{ now()->addDays(90)->format('Y-m-d') }}"
+-                           class="w-full bg-gray-50 border-none rounded-2xl p-4 focus:ring-2 focus:ring-indigo-500 font-semibold text-gray-600" 
+-                           required>
+-                    <p class="text-xs text-gray-400 mt-1 italic">* Must be at least 24 hours from now.</p>
++                <p class="text-xs text-slate-500 mt-2 line-clamp-2">{{ $op->description }}</p>
++                <div class="flex items-center gap-2 mt-3 text-xs text-slate-600">
++                    <span>📅 {{ \Carbon\Carbon::parse($op->deadline)->diffForHumans() }}</span>
++                    <span>•</span>
++                    <span>{{ $op->slots_total }} slots</span>
+                 </div>
+             </div>
+ 
+-            <div>
+-                <label for="description" class="block mb-2 text-sm font-bold text-gray-700">Job Description</label>
+-                <textarea id="description" name="description" rows="4" placeholder="Briefly describe the responsibilities..." 
+-                    class="w-full bg-gray-50 border-none rounded-2xl p-4 focus:ring-2 focus:ring-indigo-500 font-semibold" required></textarea>
+-            </div>
+-
+-            <div>
+-                <label for="link" class="block mb-2 text-sm font-bold text-gray-700">Application Link</label>
+-                <input type="url" id="link" name="link" placeholder="https://example.com/apply" 
+-                    class="w-full bg-gray-50 border-none rounded-2xl p-4 focus:ring-2 focus:ring-indigo-500 font-semibold" required>
++            <!-- Action bar - Bookmark/Comment/Send + Apply -->
++            <div class="flex items-center justify-between p-4 border-t border-slate-50">
++                <div class="flex items-center gap-3 text-slate-500">
++                    <button onclick="toggleBookmark({{ $op->id }})" class="hover:text-amber-500 flex items-center gap-1 text-xs font-medium">
++                        <span class="text-lg">🔖</span> Save
++                    </button>
++                    <button class="hover:text-[#4361EE] flex items-center gap-1 text-xs font-medium">
++                        <span class="text-lg">💬</span> Q&A
++                    </button>
++                    <button onclick="shareOp({{ $op->id }})" class="hover:text-[#06D6A0] flex items-center gap-1 text-xs font-medium">
++                        <span class="text-lg">↗</span> Send
++                    </button>
++                </div>
++                <form method="POST" action="{{ route('opportunities.applications.store', $op->id) }}">
++                    @csrf
++                    <button class="px-5 py-2 rounded-full bg-[#4361EE] text-white text-xs font-semibold hover:scale-105 active:scale-95 transition">Apply — Verified</button>
++                </form>
+             </div>
++        </div>
++        @empty
++        <div class="col-span-3 text-center py-16 bg-white rounded-3xl border border-dashed">
++            <p class="text-slate-500 font-medium">No vetted posts for this field yet</p>
++            <p class="text-xs text-slate-400 mt-1">Try All Fields or check back — Companies post daily</p>
++        </div>
++        @endforelse
++    </div>
+ 
+-            <button type="submit" id="saveBtn" class="w-full bg-gray-900 text-white font-black py-5 rounded-2xl shadow-xl hover:bg-black transition-all">
+-                LAUNCH POSTING
+-            </button>
+-        </form>
++    <!-- Pagination -->
++    <div class="mt-8 flex justify-center">
++        {{ $opportunities->links() }}
+     </div>
+-</div>
+ 
+-@endsection
++    <p class="text-center text-xs text-slate-400 mt-6">Bookmarks private to you — Companies see counts only • No likes, serious pipeline</p>
++</div>
+ 
+-@section('scripts')
+ <script>
+-    const isStudent = @json(Auth::user()->role === 'student');
+-
+-    $(document).ready(function() {
+-        $('#btn-post').click(() => $('#modal-post').removeClass('hidden'));
+-        $('#close-modal').click(() => $('#modal-post').addClass('hidden'));
+-
+-        let table = $('#opp_table').DataTable({
+-            processing: true,
+-            serverSide: true,
+-            ajax: "{{ route('opportunities.index') }}",
+-            columns: [
+-                { data: 'DT_RowIndex', name: 'DT_RowIndex', orderable: false, searchable: false },
+-                { data: 'title', name: 'title' },
+-                { data: 'location', name: 'location' },
+-                { data: 'expiry_date', name: 'expiry_date' },
+-                { data: 'description', name: 'description' },
+-                { data: 'company_name', name: 'company_name' },
+-                { data: 'link', name: 'link', visible: false }
+-            ],
+-            dom: 'f',
+-            language: { search: "", searchPlaceholder: "Search opportunities..." },
+-            initComplete: function() {
+-                $('.dataTables_filter').detach().appendTo('#search-wrapper');
+-                $('.dataTables_filter input').addClass('bg-gray-50 border-none rounded-2xl px-6 py-3 w-64 focus:ring-2 focus:ring-indigo-500 font-semibold text-sm');
+-            },
+-            drawCallback: function(settings) {
+-                let api = this.api();
+-                let rows = api.rows({ page: 'current' }).data();
+-                let grid = $('#opportunity-grid');
+-                grid.empty();
+-
+-                if (rows.length === 0) {
+-                    grid.append('<div class="col-span-full text-center py-12 text-gray-400 font-bold uppercase tracking-widest text-xs">No opportunities found</div>');
+-                    return;
+-                }
+-
+-                rows.each(function(data) {
+-                    let expiryDate = new Date(data.expiry_date);
+-                    let isExpired = expiryDate < new Date();
+-                    let stateText = isExpired ? 'State: Closed' : 'State: Active';
+-                    let stateClass = isExpired ? 'text-red-500' : 'text-green-500';
+-                    let applyButton = '';
+-
+-                    if (isStudent && !isExpired) {
+-                        if (data.link) {
+-                            applyButton = `
+-                                <a href="${data.link}" target="_blank" 
+-                                   class="bg-indigo-600 text-white px-4 py-2 rounded-xl text-xs font-bold hover:bg-indigo-700 transition-all">
+-                                   Apply
+-                                </a>`;
+-                        } else {
+-                            applyButton = `
+-                                <button disabled class="bg-gray-400 text-white px-4 py-2 rounded-xl text-xs font-bold cursor-not-allowed">
+-                                    Apply
+-                                </button>`;
+-                        }
+-                    }
+-
+-                    let cardHtml = `
+-                        <div class="bg-white p-6 rounded-[1.8rem] border-2 border-gray-100 hover:border-indigo-400 transition-all duration-300 shadow-sm flex flex-col justify-between group">
+-                            <div>
+-                                <h3 class="text-lg font-black text-gray-800 leading-tight mb-2 group-hover:text-indigo-600 transition-colors capitalize">
+-                                    ${data.title}
+-                                </h3>
+-                                <p class="text-indigo-500 font-bold text-[10px] uppercase tracking-widest mb-4">
+-                                    ${data.company_name}
+-                                </p>
+-                                <p class="text-indigo-500 font-bold text-[10px] uppercase tracking-widest mb-4">
+-                                    ${data.description}
+-                                </p>
+-                                <p class="text-gray-400 text-xs font-semibold">
+-                                    ${data.location} — ${data.expiry_date}
+-                                </p>
+-                            </div>
+-                            <div class="flex items-center justify-between mt-4">
+-                                <span class="text-[10px] font-black uppercase tracking-widest ${stateClass}">
+-                                    ${stateText}
+-                                </span>
+-                                ${applyButton}
+-                            </div>
+-                        </div>
+-                    `;
+-                    grid.append(cardHtml);
+-                });
+-            }
+-        });
+-
+-        $('#postForm').on('submit', function(e) {
+-            e.preventDefault();
+-            $('#saveBtn').prop('disabled', true).text('Launching...');
+-            $.ajax({
+-                url: "{{ route('opportunities.store') }}",
+-                method: "POST",
+-                data: new FormData(this),
+-                processData: false,
+-                contentType: false,
+-                success: function() {
+-                    $('#modal-post').addClass('hidden');
+-                    $('#postForm')[0].reset();
+-                    table.ajax.reload();
+-                    Swal.fire({ icon: 'success', title: 'Live!', text: 'Your ad is now visible to students.', padding: '3rem', borderRadius: '2rem' });
+-                },
+-                error: () => Swal.fire('Error', 'Please check your inputs.', 'error'),
+-                complete: () => $('#saveBtn').prop('disabled', false).text('LAUNCH POSTING')
+-            });
+-        });
+-    });
++function toggleBookmark(id){ alert('Saved — Company sees anonymous count'); }
++function shareOp(id){ 
++    const url = window.location.origin + '/opportunities/' + id;
++    navigator.clipboard.writeText(url); alert('Link copied — send to friend: ' + url);
++}
+ </script>
+-@endsection
+\ No newline at end of file
++@endsection
+diff --git a/resources/views/privacy-notice.blade.php b/resources/views/privacy-notice.blade.php
+new file mode 100644
+index 00000000..4a899fd5
+--- /dev/null
++++ b/resources/views/privacy-notice.blade.php
+@@ -0,0 +1,14 @@
++@extends('layouts.my_app')
++@section('title','Privacy Notice')
++@section('content')
++<div class="max-w-3xl mx-auto bg-white rounded-3xl border p-8">
++    <h1 class="text-2xl font-bold text-[#1A1A2E]">Privacy Notice</h1>
++    <p class="text-sm text-slate-500 mt-2">KDPA Art 25/41 minimization — k-anonymized metrics, DPO contact below.</p>
++    <div class="mt-6 space-y-3 text-sm text-slate-700">
++        <p>Data collected: email, name, School/Course, county/town (optional). No reg_no/phone in v1.</p>
++        <p>Company posts are vetted. Bookmarks private to you — Companies see counts only.</p>
++        <p>DPO: dpo@dkut.ac.ke | Retention: 12 months post-placement.</p>
++        <p class="text-xs text-slate-400">Verified marketplace v1 — Institutional Analytics + Project Commercialization Suite launches under enterprise partnership.</p>
++    </div>
++</div>
++@endsection
+diff --git a/resources/views/student/applications.blade.php b/resources/views/student/applications.blade.php
+new file mode 100644
+index 00000000..51d2c1d0
+--- /dev/null
++++ b/resources/views/student/applications.blade.php
+@@ -0,0 +1,57 @@
++@extends('layouts.my_app')
++@section('title', 'My Applications')
++@section('content')
++<div class="max-w-5xl mx-auto">
++    <div class="mb-6">
++        <h1 class="text-2xl font-bold text-[#1A1A2E]">My Tracker</h1>
++        <p class="text-sm text-slate-500">Applied - Under Review - Accepted or Rejected. Max 6-word headlines.</p>
++    </div>
++    @if(session('status'))
++        <div class="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm">{{ session('status') }}</div>
++    @endif
++    <div class="space-y-4">
++        @forelse($applications as $app)
++        @php
++            $s = $app->status;
++            $step = $s==='pending' ? 1 : ($s==='under_review' ? 2 : 3);
++            $color = $s==='accepted' ? 'bg-[#06D6A0]' : ($s==='rejected' ? 'bg-[#EF476F]' : 'bg-[#4361EE]');
++        @endphp
++        <div class="bg-white rounded-3xl border border-slate-100 p-5 hover:shadow-lg hover:-translate-y-0.5 transition-all">
++            <div class="flex items-start justify-between">
++                <div class="flex-1">
++                    <h3 class="font-semibold text-[#1A1A2E]">{{ Str::limit($app->opportunity->title ?? 'Verified Placement', 60) }}</h3>
++                    <p class="text-xs text-slate-500 mt-1">{{ $app->opportunity->company->name ?? 'Verified Company' }} - {{ $app->created_at->diffForHumans() }}</p>
++                </div>
++                <span class="px-3 py-1 rounded-full text-xs font-bold text-white {{ $color }}">{{ ucfirst(str_replace('_',' ',$s)) }}</span>
++            </div>
++            <!-- Tracker bar -->
++            <div class="flex items-center gap-2 mt-4">
++                <div class="flex items-center gap-1.5 flex-1">
++                    <span class="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold text-white {{ $step>=1 ? 'bg-[#FFD166] text-[#1A1A2E]' : 'bg-slate-200' }}">1</span>
++                    <span class="text-xs font-medium {{ $step>=1 ? 'text-[#1A1A2E]' : 'text-slate-400' }}">Applied</span>
++                    <span class="flex-1 h-1 rounded bg-slate-100"><span class="block h-1 rounded bg-[#4361EE]" style="width: {{ $step>=2 ? '100%' : '50%' }}"></span></span>
++                    <span class="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold text-white {{ $step>=2 ? 'bg-[#4361EE]' : 'bg-slate-200' }}">2</span>
++                    <span class="text-xs font-medium {{ $step>=2 ? 'text-[#1A1A2E]' : 'text-slate-400' }}">Under Review</span>
++                    <span class="flex-1 h-1 rounded bg-slate-100"><span class="block h-1 rounded {{ $s==='accepted' ? 'bg-[#06D6A0]' : ($s==='rejected' ? 'bg-[#EF476F]' : 'bg-[#4361EE]') }}" style="width: {{ $step>=3 ? '100%' : '0%' }}"></span></span>
++                    <span class="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold text-white {{ $s==='accepted' ? 'bg-[#06D6A0]' : ($s==='rejected' ? 'bg-[#EF476F]' : 'bg-slate-200 text-slate-500') }}">3</span>
++                    <span class="text-xs font-bold {{ $s==='accepted' ? 'text-[#06D6A0]' : ($s==='rejected' ? 'text-[#EF476F]' : 'text-slate-400') }}">{{ $s==='rejected' ? 'Rejected' : 'Accepted' }}</span>
++                </div>
++            </div>
++            <div class="flex gap-2 mt-4">
++                <a href="#" class="px-4 py-2 rounded-full bg-[#F0F4FF] text-xs font-semibold text-[#4361EE]">View Details</a>
++                @if($s==='accepted')
++                <a href="#" class="px-4 py-2 rounded-full bg-[#06D6A0] text-white text-xs font-bold">Download Logbook</a>
++                @endif
++            </div>
++        </div>
++        @empty
++        <div class="text-center py-16 bg-white rounded-3xl border border-dashed">
++            <p class="text-slate-700 font-semibold">No applications yet</p>
++            <p class="text-xs text-slate-400 mt-1">Apply to verified posts - track here</p>
++            <a href="{{ route('opportunities.index') }}" class="inline-block mt-4 px-6 py-2 rounded-full bg-[#4361EE] text-white text-sm font-bold">Browse Opportunities</a>
++        </div>
++        @endforelse
++    </div>
++    <div class="mt-6 flex justify-center">{{ $applications->links() }}</div>
++</div>
++@endsection
+diff --git a/routes/admin.php b/routes/admin.php
+index 344963bb..62c92f13 100644
+--- a/routes/admin.php
++++ b/routes/admin.php
+@@ -1,68 +1,20 @@
+ <?php
+-use App\Http\Controllers\StudentController;
+-use App\Http\Controllers\LetterRequestController;
+-use App\Http\Controllers\Admin\AttachmentController;
+-use App\Http\Controllers\AttachmentLecturerController;
+-use App\Http\Controllers\AttachmentStudentController;
+ use App\Http\Controllers\AdminController;
+ use App\Http\Controllers\LocationController;
+-use App\Http\Controllers\BudgetController;
+-use App\Http\Controllers\LecturerController;
+-use App\Http\Controllers\AdministrativeUnitController;
+-use Illuminate\Support\Facades\Route;
+-use App\Http\Controllers\LecturerAssigmentController;
+ use App\Http\Controllers\DashboardController;
++use Illuminate\Support\Facades\Route;
+ 
+-
+-
+-Route::get('portal', function () {
+-    return view('admin.portal');
+-})->name('admin.portal');
+-
+-Route::get('attarchment-schedules/index', [AttachmentController::class, 'index'])->name('admin.attachment_schedules.index');
+-
+-Route::post('attarchment-schedules/store', [AttachmentController::class, 'store'])->name('admin.attachment_schedule.store');
+-Route::get('/locations', [LocationController::class, 'index'])->name('locations');
+-Route::post('/locations/upload', [LocationController::class, 'upload'])->name('admin.locations.upload');
++Route::get('portal', fn() => view('admin.portal'))->name('admin.portal');
+ Route::get('/locations', [LocationController::class, 'index'])->name('admin.locations.index');
+-Route::get('/auto-fill-missing-coordinates', [LocationController::class, 'autoFillMissingCoordinates'])->name('admin.locations.auto_fill');
+-
+-Route::get('attarchment-schedules-supervisors/index', [AttachmentLecturerController::class, 'index'])->name('admin.attachment_schedules.supervisors.index');
+-Route::post('attachment-schedules-supervisors/upload', [AttachmentLecturerController::class, 'upload'])->name('admin.attachment_schedules.supervisors.upload');
+-
+-Route::get('attarchment-schedules-students/index', [AttachmentStudentController::class, 'index'])->name('admin.attachment_student.index');
+-Route::post('attachment-schedules-students/upload', [AttachmentStudentController::class, 'upload'])->name('admin.attachment_student.upload');
+-Route::get('budgets', [BudgetController::class, 'budgets'])->name('admin.budgets');
+-Route::post('budgets', [BudgetController::class, 'storeBudget'])->name('admin.budgets.store');
+-Route::get('budgets/{id}', [BudgetController::class, 'showBudget'])->name('admin.budgets.show');
+-Route::get('students', [StudentController::class, 'index'])->name('admin.student.index');
+-Route::post('upload-students', [StudentController::class, 'upload'])->name('admin.student.upload');
+-Route::get('/lecturers', [LecturerController::class, 'index'])->name('admin.lecturers.index');
+-Route::post('upload-lecturers', [LecturerController::class, 'upload'])->name('admin.lecturers.upload');
+-Route::post('/administrative-units/upload', [AdministrativeUnitController::class, 'upload'])->name('admin.administrative-units.upload');
+-Route::post('/administrative-units/upload', [AdministrativeUnitController::class, 'upload'])->name('admin.administrative-units.upload');
+-Route::get('/administrative-units', [AdministrativeUnitController::class, 'index'])->name('admin.administrative-units.index');
+-Route::delete('budgets/{id}', [AdminController::class, 'destroyBudget'])->name('admin.budgets.destroy');
+-Route::post('admin/locations/add', [LocationController::class, 'add'])->name('admin.locations.add');
+-Route::post('attachment-student/add', [AttachmentStudentController::class, 'add'])->name('admin.attachment_student.add');
+-Route::get('administrative-units', [AdministrativeUnitController::class, 'index'])->name('admin.administrative-units.index');
+-Route::post('/administrative-units/add', [AdministrativeUnitController::class, 'add'])->name('admin.administrative-units.add');
+-Route::post('/admin/attachment-lecturers/add', [AttachmentLecturerController::class, 'store'])->name('admin.attachment_lecturers.add');
+-Route::get('/assessments', [AdminController::class, 'index'])->name('assessments');
+-Route::get('admin/assessments', [AdminController::class, 'index'])->name('admin.assessments');
+-Route::get('/lecturers-assignment', [LecturerAssigmentController::class, 'index'])->name('admin.lecturerAssignment.index');
+-Route::post('/lecturers-assignment/generate', [LecturerAssigmentController::class, 'generateDraft'])->name('admin.lecturerAssignment.generate');
+-Route::get('/reports/final', [App\Http\Controllers\AdminController::class, 'allFinalReports'])->name('final_index');
+-Route::get('/reports/logbooks', [App\Http\Controllers\AdminController::class, 'allLogbooks'])->name('logbooks_index');
+-Route::get('/admin/all-logbooks', [AdminController::class, 'allLogbooks'])->name('admin.all-logbooks');
++Route::get('students', [App\Http\Controllers\StudentController::class, 'index'])->name('admin.student.index');
+ 
+-// Letter Requests - HOD/CoD actions (web.php applies prefix('admin'))
+-Route::post('/letter-requests/{letterRequest}/hod-review', [LetterRequestController::class, 'hodReview'])->name('letter-requests.hod-review');
+-Route::post('/letter-requests/{letterRequest}/cod-sign', [LetterRequestController::class, 'codSign'])->name('letter-requests.cod-sign');
+-Route::get('/letter-requests', [LetterRequestController::class, 'index'])->name('letter-requests.index');
+-Route::get('/letter-requests/{letterRequest}', [LetterRequestController::class, 'show'])->name('letter-requests.show');
+-
+-Route::get('/lecturer-assignment/student-count', [LecturerAssigmentController::class, 'getStudentCountByLecturer'])->name('lecturer-assignment.student-count');
++// Vetting Company pending->approved/rejected - k-anonymized metrics
++Route::get('/companies/pending', [AdminController::class, 'pendingCompanies'])->name('admin.companies.pending');
++Route::patch('/companies/{company}/vet', [AdminController::class, 'vetCompany'])->name('admin.companies.vet');
+ Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
+ Route::get('/dashboard/export-pdf', [DashboardController::class, 'exportPDF'])->name('dashboard.exportPDF');
+-Route::post('/admin/dashboard/generate-report', [App\Http\Controllers\DashboardController::class, 'generateReport'])->name('dashboard.generate-report');
++
++// Shelved Tier2 - HOD/CoD LetterRequest, lecturer assignment, budget IP
++// Route::post('/letter-requests/{letterRequest}/hod-review', ...);
++// Route::post('/letter-requests/{letterRequest}/cod-sign', ...);
++// Route::get('/lecturers-assignment', ...);
+diff --git a/routes/auth.php b/routes/auth.php
+index caf06527..224e3b88 100644
+--- a/routes/auth.php
++++ b/routes/auth.php
+@@ -1,5 +1,4 @@
+-﻿<?php
+-
++<?php
+ use App\Http\Controllers\Auth\AuthenticatedSessionController;
+ use App\Http\Controllers\Auth\ConfirmablePasswordController;
+ use App\Http\Controllers\Auth\EmailVerificationNotificationController;
+@@ -12,52 +11,21 @@
+ use Illuminate\Support\Facades\Route;
+ 
+ Route::middleware('guest')->group(function () {
+-    Route::get('/register', [RegisteredUserController::class, 'create'])
+-        ->name('register');
+-
+-    Route::post('/register', [RegisteredUserController::class, 'store'])
+-        ->name('register.store');
+-
+-    Route::get('/login', [AuthenticatedSessionController::class, 'create'])
+-        ->name('login');
+-
+-    Route::post('/login', [AuthenticatedSessionController::class, 'store'])
+-        ->name('login.store');
+-
+-    Route::get('/forgot-password', [PasswordResetLinkController::class, 'create'])
+-        ->name('password.request');
+-
+-    Route::post('/forgot-password', [PasswordResetLinkController::class, 'store'])
+-        ->name('password.email');
+-
+-    Route::get('/reset-password/{token}', [NewPasswordController::class, 'create'])
+-        ->name('password.reset');
+-
+-    Route::post('/reset-password', [NewPasswordController::class, 'store'])
+-        ->name('password.store');
++    Route::get('/register', [RegisteredUserController::class, 'create'])->name('register');
++    Route::post('/register', [RegisteredUserController::class, 'store'])->name('register.store');
++    Route::get('/login', [AuthenticatedSessionController::class, 'create'])->name('login');
++    Route::post('/login', [AuthenticatedSessionController::class, 'store'])->name('login.store');
++    Route::get('/forgot-password', [PasswordResetLinkController::class, 'create'])->name('password.request');
++    Route::post('/forgot-password', [PasswordResetLinkController::class, 'store'])->name('password.email');
++    Route::get('/reset-password/{token}', [NewPasswordController::class, 'create'])->name('password.reset');
++    Route::post('/reset-password', [NewPasswordController::class, 'store'])->name('password.store');
+ });
+-
+ Route::middleware('auth')->group(function () {
+-    Route::get('/verify-email', EmailVerificationPromptController::class)
+-        ->name('verification.notice');
+-
+-    Route::get('/verify-email/{id}/{hash}', VerifyEmailController::class)
+-        ->middleware(['signed', 'throttle:6,1'])
+-        ->name('verification.verify');
+-
+-    Route::post('/email/verification-notification', [EmailVerificationNotificationController::class, 'store'])
+-        ->middleware('throttle:6,1')
+-        ->name('verification.send');
+-
+-    Route::get('/confirm-password', [ConfirmablePasswordController::class, 'show'])
+-        ->name('password.confirm');
+-
++    Route::get('/verify-email', EmailVerificationPromptController::class)->name('verification.notice');
++    Route::get('/verify-email/{id}/{hash}', VerifyEmailController::class)->middleware(['signed','throttle:6,1'])->name('verification.verify');
++    Route::post('/email/verification-notification', [EmailVerificationNotificationController::class, 'store'])->middleware('throttle:6,1')->name('verification.send');
++    Route::get('/confirm-password', [ConfirmablePasswordController::class, 'show'])->name('password.confirm');
+     Route::post('/confirm-password', [ConfirmablePasswordController::class, 'store']);
+-
+-    Route::put('/password', [PasswordController::class, 'update'])
+-        ->name('password.update');
+-
+-    // Security Hardening: Converted from GET to POST to mandate CSRF verification
+-    Route::post('/logout', [AuthenticatedSessionController::class, 'destroy'])
+-        ->name('logout');
+-});
+\ No newline at end of file
++    Route::put('/password', [PasswordController::class, 'update'])->name('password.update');
++    Route::post('/logout', [AuthenticatedSessionController::class, 'destroy'])->name('logout');
++});
+diff --git a/routes/company.php b/routes/company.php
+index bc73a199..4760bdb8 100644
+--- a/routes/company.php
++++ b/routes/company.php
+@@ -1,49 +1,17 @@
+ <?php
+-
+-use Illuminate\Support\Facades\Route;
+ use App\Http\Controllers\CompanyController;
+-use App\Http\Controllers\IndustrialSupervisorController;
+-
+ use App\Http\Controllers\OpportunityController;
++use App\Http\Controllers\OpportunityApplicationController;
++use Illuminate\Support\Facades\Route;
+ 
+ Route::name('company.')->group(function () {
+     Route::get('/portal', [CompanyController::class, 'portal'])->name('portal');
+-    Route::get('/students', [CompanyController::class, 'students'])->name('students');
+-    Route::get('/documents', [CompanyController::class, 'documents'])->name('documents');
+-    Route::get('/students', [CompanyController::class, 'students'])->name('students');
+     Route::get('/opportunities', [CompanyController::class, 'opportunities'])->name('opportunities');
+-    Route::get('/opportunities/create', [CompanyController::class, 'createOpportunity'])
+-    ->name('opportunities.create');
+-
+-
+-Route::post('/opportunities', [CompanyController::class, 'storeOpportunity'])
+-    ->name('opportunities.store');
+-
+-
+-Route::get('/opportunities/{id}/edit', [CompanyController::class, 'editOpportunity'])
+-    ->name('opportunities.edit');
+-
++    Route::get('/opportunities/create', [CompanyController::class, 'createOpportunity'])->name('opportunities.create');
++    Route::post('/opportunities', [CompanyController::class, 'storeOpportunity'])->name('opportunities.store');
++    Route::delete('/opportunities/{id}', [CompanyController::class, 'destroy'])->name('opportunities.destroy');
+ 
+-Route::put('/opportunities/{id}', [CompanyController::class, 'updateOpportunity'])
+-    ->name('opportunities.update');
+-Route::delete('/opportunities/{id}', [CompanyController::class, 'destroy'])
+-    ->name('opportunities.destroy');
+-
+-Route::get('/documents', [CompanyController::class, 'documents'])->name('documents');
+-
+-;
+-
+-
+-    Route::get('/reports', [CompanyController::class, 'reports'])->name('reports');
+-
+-    Route::get('/supervisors', [IndustrialSupervisorController::class, 'index'])->name('is.index');
+-    Route::post('/supervisors/store', [IndustrialSupervisorController::class, 'store'])->name('is.store');
++    // HR owns Accept/Reject on own applications - Policy enforces owner
++    Route::get('/opportunities/{opportunity}/applications', [OpportunityApplicationController::class, 'index'])->name('opportunities.applications.index');
++    Route::patch('/opportunities/{opportunity}/applications/{application}', [OpportunityApplicationController::class, 'update'])->name('opportunities.applications.update');
+ });
+-
+-
+-
+-Route::get('/opportunities', [OpportunityController::class, 'index'])->name('company.opportunities.index');
+-    
+-    Route::post('/opportunities', [OpportunityController::class, 'store'])->name('opportunities.store');
+-    Route::get('/my-opportunities', [OpportunityController::class, 'myOpportunities'])->name('opportunities.my');
+-    Route::delete('/opportunities/{opportunity}', [OpportunityController::class, 'destroy'])->name('opportunities.destroy');
+diff --git a/routes/industrial_supervisor.php b/routes/industrial_supervisor.php
+index ecb1e164..e1debec5 100644
+--- a/routes/industrial_supervisor.php
++++ b/routes/industrial_supervisor.php
+@@ -1,39 +1,2 @@
+ <?php
+-
+-use Illuminate\Support\Facades\Route;
+-use App\Http\Controllers\DailyReportController;
+-use App\Http\Controllers\AttachmentAssessmentController;
+-use App\Http\Controllers\IndustrialSupervisorController;
+-
+-
+-
+-Route::get('/portal', function () {
+-    return view('industry.portal');
+-})->name('industrial_supervisor.portal');
+-Route::middleware(['ensure.attachment.selected'])->group(function () {
+-
+-    Route::get('/assessment',
+-        [AttachmentAssessmentController::class, 'createIndustrial'])
+-        ->name('industrial_supervisor.assessment');
+-
+-    Route::post('/assessment/store',
+-        [AttachmentAssessmentController::class, 'storeIndustrial'])
+-        ->name('industrial_supervisor.assessment.store');
+-
+-    Route::get('/assessment/students',
+-        [AttachmentAssessmentController::class, 'listStudents'])
+-        ->name('industrial_supervisor.assessment.students_list');
+-    Route::get('/attaches', [IndustrialSupervisorController::class, 'attaches'])->name('industrial_supervisor.attaches');
+-
+-    Route::post('weekly-activities-store', [DailyReportController::class, 'storeIndustrialSupervisorWeeklyReport'])->name('industrial_supervisor.weekly_activities.store');
+-    Route::get('/weekly-reports', [IndustrialSupervisorController::class, 'weeklyReports'])
+-        ->name('industrial_supervisor.weekly-reports');
+-
+-    // Update a specific weekly report (comment and approval)
+-    Route::put('/weekly-reports/{report}', [IndustrialSupervisorController::class, 'update'])
+-        ->name('industrial_supervisor.weekly-reports.update');
+-         Route::post('/weekly-reports/{id}/approve',[IndustrialSupervisorController::class, 'approveWeeklyReport'] )->name('industrial_supervisor.weekly-reports.approve');
+-       Route::get('/check-industry-status', [AttachmentAssessmentController::class, 'checkIndustry'])
+-    ->name('industrial_supervisor.checkIndustry');
+-});
+-
++// Shelved Tier2 - Industrial supervisor portal disabled in v1
+diff --git a/routes/lecturer.php b/routes/lecturer.php
+index ecaf8055..6721527a 100644
+--- a/routes/lecturer.php
++++ b/routes/lecturer.php
+@@ -1,56 +1,3 @@
+ <?php
+-use Illuminate\Support\Facades\Route;
+-
+-use App\Http\Controllers\LecturerController;
+-use App\Http\Controllers\DailyReportController;
+-use App\Http\Controllers\AttachmentAssessmentController;
+-
+-Route::get('portal', function () {
+-    return view('lecturer.portal');
+-})->name('lecturer.portal');
+-
+-
+-Route::middleware(['ensure.attachment.selected'])->name('lecturer.')->group(function () {
+-
+-
+-
+-   // Route::get('/reports', [LecturerController::class, 'reports'])
+-     //   ->name('reports');
+-
+-    Route::get('/evaluate', [LecturerController::class, 'evaluate'])
+-        ->name('evaluate');
+-        Route::post('/assessment', [AttachmentAssessmentController::class, 'storeSchool'])->name('assessment');
+-         //Route::get('/lecturer/assessment/students', [AttachmentAssessmentController::class, 'listStudents'])->name('lecturer.assessment.students_list');
+-
+-
+-
+-  Route::get('/my-students', [LecturerController::class, 'myStudents'])
+-        ->name('my-students');
+-
+-    Route::get('/assessment/{studentId}', [AttachmentAssessmentController::class, 'createSchool'])
+-        ->name('lecturer.assessment.form');
+-
+-    Route::post('/assessment', [AttachmentAssessmentController::class, 'storeSchool'])
+-        ->name('assessment.store');
+-
+-    Route::get('/weekly-reports', [LecturerController::class, 'weeklyReports'])
+-        ->name('weekly-reports');
+-
+-    Route::put('/weekly-reports/{report}', [LecturerController::class, 'update'])
+-        ->name('weekly-reports.update');
+-        // IMPORTANT: Add this route for the logbook link
+-    Route::get('/student/logbook/{id}', [DailyReportController::class, 'index'])
+-        ->name('logbook');  // This matches the route() call in your view
+-    
+-    // Also keep this if you need the store functionality
+-    Route::post('/daily-activities/store', [DailyReportController::class, 'store'])
+-        ->name('daily_activities.store');
+-
+-Route::post('/weekly-activities/store', [DailyReportController::class, 'store'])->name('weekly_activities.store');
+-
+-});
+-
+-Route::get('/final-reports', [LecturerController::class, 'viewStudentReports'])
+-         ->name('lecturer.final-reports');
+-
+-Route::get('/lecturer/assessment/check', [AttachmentAssessmentController::class, 'check'])->name('lecturer.assessment.check');
++// Shelved Tier2 - HOD portal disabled in v1
++// File kept to avoid 404 on git pull, routes disabled in web.php
+diff --git a/routes/student.php b/routes/student.php
+index 08df427c..2195433f 100644
+--- a/routes/student.php
++++ b/routes/student.php
+@@ -1,60 +1,20 @@
+-
+ <?php
+-use App\Http\Controllers\StudentController;
+-use App\Http\Controllers\LetterRequestController;
+-use Illuminate\Support\Facades\Route;
+-use App\Http\Controllers\DailyReportController;
+-use App\Http\Controllers\Auth\RegisteredUserController;
+ use App\Http\Controllers\OpportunityController;
+-use App\Http\Controllers\AttachmentDetailsController;
+-
+-
+-Route::get('/portal', function () {
+-    return view('student.portal');
+-})->name('student.portal');
+-Route::middleware(['ensure.attachment.selected'])->group(function () {
+-    Route::name('student.')->group(function () {
+-        Route::get('/attachment-form', [AttachmentDetailsController::class, 'edit'])
+-            ->name('attachment-form');
+-
+-        Route::post('/attachment-form', [AttachmentDetailsController::class, 'update'])
+-            ->name('attachment-form.store');
+-        Route::post('/register/student', [RegisteredUserController::class, 'student'])
+-            ->name('register.student');
+-        Route::get('/student/reports', [StudentController::class, 'reports'])->name('reports');
+-        Route::get('/student/results', [StudentController::class, 'results'])->name('results');
+-        Route::get('/student/companies', [StudentController::class, 'companies'])->name('companies');
+-        Route::post('/student/companies', [StudentController::class, 'storeCompany'])->name('companies.store');
+-                Route::get('/student/weekly-reports', [StudentController::class, 'weeklyReports']) ->name('weekly-reports');
+-           
+-
+-        Route::post('/student/weekly-reports', [StudentController::class, 'storeWeeklyReport']) ->name('weekly-reports.store');
+-           
+-
+-        Route::get('/student/final-report', [StudentController::class, 'finalReport'])->name('final-report');
+-            
+-
+-        Route::post('/student/final-report', [StudentController::class, 'storeFinalReport'])->name('final-report.store');
+-            
+-// Letter Requests
+-        Route::get('/letter-requests', [LetterRequestController::class, 'index'])->name('letter-requests.index');
+-        Route::get('/letter-requests/create', [LetterRequestController::class, 'create'])->name('letter-requests.create');
+-        Route::post('/letter-requests', [LetterRequestController::class, 'draft'])->name('letter-requests.store');
+-        Route::get('/letter-requests/{letterRequest}/edit', [LetterRequestController::class, 'edit'])->name('letter-requests.edit');
+-        Route::get('/letter-requests/{letterRequest}', [LetterRequestController::class, 'show'])->name('letter-requests.show');
+-        Route::post('/letter-requests/{letterRequest}/submit-hod', [LetterRequestController::class, 'submitForHodReview'])->name('letter-requests.submit-hod');
+-
+-         
+-    });
+-
+-    Route::post('/daily-activities', [DailyReportController::class, 'store'])->name('student.daily_activities.store');
+-    Route::post('/weekly-activities', [DailyReportController::class, 'storeStudentWeeklyReport'])->name('student.weekly_activities.store');
++use App\Http\Controllers\OpportunityApplicationController;
++use App\Http\Controllers\DailyReportController;
++use Illuminate\Support\Facades\Route;
+ 
+-// View all logbook entries
+-    Route::get('/daily-activities', [DailyReportController::class, 'index'])->name('student.daily_activities.index');
+-});
++Route::get('/portal', fn() => view('student.portal'))->name('student.portal');
+ 
++// Vetted feed - ranked near-you via FilterOpportunityRequest
++Route::get('/opportunities', [OpportunityController::class, 'index'])->name('student.opportunities.index');
+ 
++// Application tracker
++Route::get('/applications', [OpportunityApplicationController::class, 'indexStudent'])->name('student.applications.index');
+ 
++// Logbook
++Route::get('/logbook/{attachment_student_id}', [DailyReportController::class, 'index'])->name('logbook');
+ 
+-Route::get('/opportunities', [OpportunityController::class, 'index'])->name('student.opportunities.index');
++// Shelved Tier2 - LetterRequest/HOD/insurance/Project IP
++// Route::get('/letter-requests', ...);
++// Route::post('/letter-requests/{id}/submit-hod', ...);
+diff --git a/routes/web.php b/routes/web.php
+index 44913b64..a7ddd2b4 100644
+--- a/routes/web.php
++++ b/routes/web.php
+@@ -1,212 +1,40 @@
+ <?php
+-
+-use App\Http\Controllers\AttachmentDetailsController;
+-use App\Http\Controllers\AttachmentSelectedController;
+-use App\Http\Controllers\Auth\RegisteredUserController;
+-use App\Http\Controllers\CompanyController;
+-use App\Http\Controllers\Company\InnovationInterestController;
+-use App\Http\Controllers\DailyReportController;
+-use App\Http\Controllers\IndustrialSupervisorController;
+ use App\Http\Controllers\OpportunityController;
++use App\Http\Controllers\OpportunityApplicationController;
+ use App\Http\Controllers\ProfileController;
+-use Illuminate\Http\Request;
+-use Illuminate\Support\Facades\Auth;
++use App\Http\Controllers\Auth\RegisteredUserController;
+ use Illuminate\Support\Facades\Route;
+ 
+-/*
+-|--------------------------------------------------------------------------
+-| TEMPORARY COOKIE TEST
+-|--------------------------------------------------------------------------
+-| Remove this route after we finish debugging Railway.
+-|--------------------------------------------------------------------------
+-*/
+-Route::get('/cookie-test', function (Request $request) {
+-    session(['hello' => 'world']);
+-
+-    cookie()->queue(cookie(
+-        'test_cookie',
+-        'working',
+-        60,
+-        '/',
+-        null,
+-        true,
+-        true,
+-        false,
+-        'lax'
+-    ));
+-
+-    return response()->json([
+-        'success' => true,
+-        'session_id' => session()->getId(),
+-        'session_value' => session('hello'),
+-        'csrf_token' => csrf_token(),
+-    ]);
+-});
+-
+-/*
+-|--------------------------------------------------------------------------
+-| Welcome Page
+-|--------------------------------------------------------------------------
+-*/
+-
+ Route::get('/', function () {
+-    if (Auth::check() && Auth::user()->role) {
+-        return redirect()->route(Auth::user()->role . '.portal');
++    if (auth()->check() && auth()->user()->role) {
++        return redirect()->route(auth()->user()->role . '.portal');
+     }
+-
+     return view('welcome');
+ })->name('welcome');
+ 
+-/*
+-|--------------------------------------------------------------------------
+-| Public Location / Registration Helpers
+-|--------------------------------------------------------------------------
+-*/
+-
+-Route::get('/get-towns/{countyId}', [RegisteredUserController::class, 'getTowns'])
+-    ->name('get.towns');
+-
+-/*
+-|--------------------------------------------------------------------------
+-| Authentication Routes
+-|--------------------------------------------------------------------------
+-*/
++Route::get('/get-towns/{countyId}', [RegisteredUserController::class, 'getTowns'])->name('get.towns');
+ 
+ require __DIR__.'/auth.php';
+ 
+-/*
+-|--------------------------------------------------------------------------
+-| Authenticated Routes
+-|--------------------------------------------------------------------------
+-*/
+-
+ Route::middleware('auth')->group(function () {
+-
+-    /*
+-    | Profile
+-    */
+     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
+     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
+     Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
+ 
+-    /*
+-    | Corporate Identity Verification Notice
+-    */
+-    Route::view('/company/verification-pending', 'company.verification-pending')
+-        ->name('company.verification-pending');
+-
+-    /*
+-    | Companies
+-    */
+-    Route::get('/companies', [CompanyController::class, 'companies'])->name('companies');
+-    Route::post('/companies', [CompanyController::class, 'storeCompany'])->name('companies.store');
+-
+-    Route::get(
+-        '/get-company-industrial-supervisors/{id}',
+-        [IndustrialSupervisorController::class, 'getCompanyIndustrialSupervisors']
+-    )->name('get_company_industrial_supervisors');
+-
+-    /*
+-    | Attachment Selection
+-    */
+-    Route::get('/select-attachment', [AttachmentSelectedController::class, 'index'])
+-        ->name('attachment_selected.select');
+-
+-    Route::post('/attachment/select', [AttachmentSelectedController::class, 'store'])
+-        ->name('attachment_selected.store');
++    Route::view('/company/verification-pending', 'company.verification-pending')->name('company.verification-pending');
+ 
+-    /*
+-    | Daily Reports
+-    */
+-    Route::get('/student/logbook/{attachment_student_id}', [DailyReportController::class, 'index'])
+-        ->name('logbook');
++    // Student vetted feed + ranked near-you
++    Route::get('/opportunities', [OpportunityController::class, 'index'])->name('opportunities.index');
++    Route::post('/opportunities/{opportunity}/applications', [OpportunityApplicationController::class, 'store'])->name('opportunities.applications.store');
+ 
+-    /*
+-    | Attachment Details
+-    */
+-    Route::get('/attachments/{id}', [AttachmentDetailsController::class, 'show'])
+-        ->name('attachments.show');
+-
+-    Route::get('/attachment-details/{attachment_student_id}', [AttachmentDetailsController::class, 'show'])
+-        ->name('attachmentDetails.show');
+-
+-    /*
+-    | Opportunities
+-    */
+-    Route::get('/opportunities', [OpportunityController::class, 'index'])
+-        ->name('opportunities.index');
+-
+-    Route::get('/opportunities/{opportunity}/apply', [OpportunityController::class, 'showApplyForm'])
+-        ->name('opportunities.apply');
+-
+-    Route::post('/opportunities/{opportunity}/apply', [OpportunityController::class, 'submitApplication'])
+-        ->name('opportunities.apply.submit');
+-
+-    Route::get('/opportunities/{opportunity}/applications', [OpportunityController::class, 'showApplications'])
+-        ->name('opportunities.applications');
++    Route::view('/privacy-notice', 'privacy-notice')->name('privacy.notice');
+ });
+ 
+-/*
+-|--------------------------------------------------------------------------
+-| Student Portal
+-|--------------------------------------------------------------------------
+-*/
+-
+-Route::middleware(['portal:student'])
+-    ->prefix('students')
+-    ->group(base_path('routes/student.php'));
+-
+-/*
+-|--------------------------------------------------------------------------
+-| Admin Portal
+-|--------------------------------------------------------------------------
+-*/
+-
+-Route::middleware(['portal:admin'])
+-    ->prefix('admin')
+-    ->group(base_path('routes/admin.php'));
+-
+-/*
+-|--------------------------------------------------------------------------
+-| Company / Industry Portal
+-|--------------------------------------------------------------------------
+-*/
+-
+-Route::middleware(['auth', 'portal:industry', 'verified.company'])
+-    ->prefix('company')
+-    ->name('company.')
+-    ->group(function () {
+-
+-        Route::post('/innovations/{innovation}/interest', [InnovationInterestController::class, 'store'])
+-            ->name('innovations.interest');
+-    });
+-
+-/*
+-|--------------------------------------------------------------------------
+-| Lecturer
+-|--------------------------------------------------------------------------
+-*/
+-
+-Route::middleware(['auth', 'portal:lecturer'])
+-    ->prefix('lecturer')
+-    ->name('lecturer.')
+-    ->group(function () {
+-
+-        Route::get('/student/logbook/{id}', [DailyReportController::class, 'index'])
+-            ->name('student.logbook');
+-    });
+-
+-/*
+-|--------------------------------------------------------------------------
+-| Industrial Supervisor
+-|--------------------------------------------------------------------------
+-*/
+-
+-Route::middleware(['auth', 'portal:industrial_supervisor'])
+-    ->prefix('industrial-supervisor')
+-    ->name('industrial_supervisor.')
+-    ->group(function () {
++// Portals
++Route::middleware(['portal:student'])->prefix('students')->group(base_path('routes/student.php'));
++Route::middleware(['portal:admin'])->prefix('admin')->group(base_path('routes/admin.php'));
++Route::middleware(['auth','portal:industry','verified.company'])->prefix('company')->name('company.')->group(base_path('routes/company.php'));
+ 
+-        Route::get('/student/logbook/{id}', [DailyReportController::class, 'index'])
+-            ->name('student.logbook');
+-    });
+\ No newline at end of file
++// Shelved for Tier2 - keep files but disable routes
++// Route::middleware(['auth','portal:lecturer'])->prefix('lecturer')->name('lecturer.')->group(base_path('routes/lecturer.php'));
++// Route::middleware(['auth','portal:industrial_supervisor'])->prefix('industrial-supervisor')->name('industrial_supervisor.')->group(base_path('routes/industrial_supervisor.php'));

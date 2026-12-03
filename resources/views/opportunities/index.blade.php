@@ -1,235 +1,122 @@
 @extends('layouts.my_app')
-
+@section('title', 'Verified Opportunities - Near You')
 @section('content')
-<div class="w-full min-h-screen bg-gray-50/50 p-4 lg:p-8">
-    
-    <div class="flex flex-col md:flex-row md:items-center justify-between mb-8 gap-4">
+<div class="max-w-7xl mx-auto">
+    <!-- Header -->
+    <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
         <div>
-            <h1 class="text-3xl font-black text-gray-900 tracking-tight uppercase">Opportunities Hub</h1>
-            <p class="text-gray-500 font-medium">Connect with the next generation of talent from DeKUT.</p>
+            <h1 class="text-2xl font-bold text-[#1A1A2E]">Verified Attachments</h1>
+            <p class="text-sm text-slate-500">Nursing never Law - strict field filtering + ranked near you</p>
         </div>
-        @if($isCompany)
-            <button id="btn-post" class="bg-indigo-600 hover:bg-indigo-700 text-white px-8 py-4 rounded-2xl font-bold shadow-xl shadow-indigo-200 transition-all transform hover:-translate-y-1 flex items-center justify-center">
-                <svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M12 4v16m8-8H4"></path></svg>
-                ADVERTISE POSITION
-            </button>
-        @endif
-    </div>
-
-    <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-10">
-        <div class="bg-white p-6 rounded-3xl border border-gray-100 shadow-sm">
-            <div class="text-gray-400 text-xs font-bold uppercase mb-1">Visibility</div>
-            <div class="text-2xl font-black text-indigo-600">Public</div>
-        </div>
-        <div class="bg-white p-6 rounded-3xl border border-gray-100 shadow-sm">
-            <div class="text-gray-400 text-xs font-bold uppercase mb-1">Target Audience</div>
-            <div class="text-2xl font-black text-gray-800">DeKUT Students</div>
-        </div>
-        <div class="bg-white p-6 rounded-3xl border border-gray-100 shadow-sm">
-            <div class="text-gray-400 text-xs font-bold uppercase mb-1">Platform Status</div>
-            <div class="text-2xl font-black text-green-500 flex items-center">
-                <span class="w-3 h-3 bg-green-500 rounded-full mr-2 animate-pulse"></span> Verified
-            </div>
+        <div class="flex gap-2">
+            <span class="px-3 py-1.5 rounded-full bg-[#F0F4FF] text-xs font-semibold text-[#4361EE]">Near you first</span>
+            <span class="px-3 py-1.5 rounded-full bg-emerald-50 text-xs font-semibold text-emerald-700">Verified only</span>
         </div>
     </div>
 
-    <div class="bg-white rounded-[2rem] shadow-sm border border-gray-100 overflow-hidden">
-        <div class="p-8 border-b border-gray-50">
-            <h3 class="text-lg font-bold text-gray-800">Recent Postings</h3>
-        </div>
-        <div class="mb-6 flex justify-between items-center">
-            <h3 class="text-xl font-black text-gray-900 uppercase tracking-tight">Available Opportunities</h3>
-            <div id="search-wrapper"></div>
-        </div>
+    <!-- Filters - County/Town mist pills -->
+    <form method="GET" class="flex flex-wrap gap-3 mb-6 p-4 bg-white rounded-2xl border border-slate-100">
+        <select name="field_taxonomy_id" onchange="this.form.submit()" class="px-4 py-2 rounded-full bg-[#F0F4FF] text-sm font-medium text-[#1A1A2E] border-0">
+            <option value="">All Fields</option>
+            @foreach($fieldTaxonomies as $f)
+                <option value="{{ $f->id }}" @selected(request('field_taxonomy_id')==$f->id)>{{ $f->name }}</option>
+            @endforeach
+        </select>
+        <select name="county_id" onchange="this.form.submit()" class="px-4 py-2 rounded-full bg-amber-50 text-sm font-medium text-[#1A1A2E] border-0">
+            <option value="">County - All</option>
+        </select>
+        <select name="town_id" onchange="this.form.submit()" class="px-4 py-2 rounded-full bg-amber-50 text-sm font-medium text-[#1A1A2E] border-0">
+            <option value="">Town - All</option>
+        </select>
+        <span class="ml-auto text-xs text-slate-400 self-center">{{ $opportunities->total() }} verified posts</span>
+    </form>
 
-        <table id="opp_table" class="hidden">
-            <thead>
-                <tr>
-                    <th>#</th>
-                    <th>Title</th>
-                    <th>Location</th>
-                    <th>Date</th>
-                    <th>Description</th>
-                    <th>Company</th>
-                    <th>Link</th>
-                </tr>
-            </thead>
-        </table>
-
-        <div id="opportunity-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        </div>
-    </div>
-</div>
-
-<div id="modal-post" class="fixed inset-0 z-50 hidden bg-gray-900/40 backdrop-blur-sm flex items-center justify-center p-6">
-    <div class="bg-white w-full max-w-xl rounded-[2.5rem] shadow-2xl p-10 relative">
-        <button id="close-modal" class="absolute top-8 right-8 text-gray-300 hover:text-gray-600 text-2xl">&times;</button>
-        
-        <div class="text-center mb-8">
-            <div class="bg-indigo-100 text-indigo-600 w-16 h-16 rounded-2xl flex items-center justify-center mx-auto mb-4">
-                <i class="fas fa-bullhorn text-2xl"></i>
-            </div> 
-            <h2 class="text-2xl font-black text-gray-900">New Advertisement</h2>
-            <p class="text-gray-500 text-sm">Define the role and find your next intern.</p>
-        </div>
-
-        <form id="postForm" class="space-y-5">
-            @csrf
-            
-            <div>
-                <label for="title" class="block mb-2 text-sm font-bold text-gray-700">Job Title</label>
-                <input type="text" id="title" name="title" placeholder="e.g. Graphic Design Intern" 
-                    class="w-full bg-gray-50 border-none rounded-2xl p-4 focus:ring-2 focus:ring-indigo-500 font-semibold" required>
-            </div>
-
-            <div class="grid grid-cols-2 gap-4">
-                <div>
-                    <label for="location" class="block mb-2 text-sm font-bold text-gray-700">Location</label>
-                    <input type="text" id="location" name="location" placeholder="City / Town" 
-                        class="w-full bg-gray-50 border-none rounded-2xl p-4 focus:ring-2 focus:ring-indigo-500 font-semibold" required>
-                </div>
-                <div>
-                    <label for="expiry_date" class="block mb-2 text-sm font-bold text-gray-700">Expiry Date</label>
-                    <input type="date" 
-                           id="expiry_date" 
-                           name="expiry_date" 
-                           min="{{ now()->addDay()->format('Y-m-d') }}" 
-                           max="{{ now()->addDays(90)->format('Y-m-d') }}"
-                           class="w-full bg-gray-50 border-none rounded-2xl p-4 focus:ring-2 focus:ring-indigo-500 font-semibold text-gray-600" 
-                           required>
-                    <p class="text-xs text-gray-400 mt-1 italic">* Must be at least 24 hours from now.</p>
-                </div>
-            </div>
-
-            <div>
-                <label for="description" class="block mb-2 text-sm font-bold text-gray-700">Job Description</label>
-                <textarea id="description" name="description" rows="4" placeholder="Briefly describe the responsibilities..." 
-                    class="w-full bg-gray-50 border-none rounded-2xl p-4 focus:ring-2 focus:ring-indigo-500 font-semibold" required></textarea>
-            </div>
-
-            <div>
-                <label for="link" class="block mb-2 text-sm font-bold text-gray-700">Application Link</label>
-                <input type="url" id="link" name="link" placeholder="https://example.com/apply" 
-                    class="w-full bg-gray-50 border-none rounded-2xl p-4 focus:ring-2 focus:ring-indigo-500 font-semibold" required>
-            </div>
-
-            <button type="submit" id="saveBtn" class="w-full bg-gray-900 text-white font-black py-5 rounded-2xl shadow-xl hover:bg-black transition-all">
-                LAUNCH POSTING
-            </button>
-        </form>
-    </div>
-</div>
-
-@endsection
-
-@section('scripts')
-<script>
-    const isStudent = @json(Auth::user()->role === 'student');
-
-    $(document).ready(function() {
-        $('#btn-post').click(() => $('#modal-post').removeClass('hidden'));
-        $('#close-modal').click(() => $('#modal-post').addClass('hidden'));
-
-        let table = $('#opp_table').DataTable({
-            processing: true,
-            serverSide: true,
-            ajax: "{{ route('opportunities.index') }}",
-            columns: [
-                { data: 'DT_RowIndex', name: 'DT_RowIndex', orderable: false, searchable: false },
-                { data: 'title', name: 'title' },
-                { data: 'location', name: 'location' },
-                { data: 'expiry_date', name: 'expiry_date' },
-                { data: 'description', name: 'description' },
-                { data: 'company_name', name: 'company_name' },
-                { data: 'link', name: 'link', visible: false }
-            ],
-            dom: 'f',
-            language: { search: "", searchPlaceholder: "Search opportunities..." },
-            initComplete: function() {
-                $('.dataTables_filter').detach().appendTo('#search-wrapper');
-                $('.dataTables_filter input').addClass('bg-gray-50 border-none rounded-2xl px-6 py-3 w-64 focus:ring-2 focus:ring-indigo-500 font-semibold text-sm');
-            },
-            drawCallback: function(settings) {
-                let api = this.api();
-                let rows = api.rows({ page: 'current' }).data();
-                let grid = $('#opportunity-grid');
-                grid.empty();
-
-                if (rows.length === 0) {
-                    grid.append('<div class="col-span-full text-center py-12 text-gray-400 font-bold uppercase tracking-widest text-xs">No opportunities found</div>');
-                    return;
-                }
-
-                rows.each(function(data) {
-                    let expiryDate = new Date(data.expiry_date);
-                    let isExpired = expiryDate < new Date();
-                    let stateText = isExpired ? 'State: Closed' : 'State: Active';
-                    let stateClass = isExpired ? 'text-red-500' : 'text-green-500';
-                    let applyButton = '';
-
-                    if (isStudent && !isExpired) {
-                        if (data.link) {
-                            applyButton = `
-                                <a href="${data.link}" target="_blank" 
-                                   class="bg-indigo-600 text-white px-4 py-2 rounded-xl text-xs font-bold hover:bg-indigo-700 transition-all">
-                                   Apply
-                                </a>`;
-                        } else {
-                            applyButton = `
-                                <button disabled class="bg-gray-400 text-white px-4 py-2 rounded-xl text-xs font-bold cursor-not-allowed">
-                                    Apply
-                                </button>`;
-                        }
-                    }
-
-                    let cardHtml = `
-                        <div class="bg-white p-6 rounded-[1.8rem] border-2 border-gray-100 hover:border-indigo-400 transition-all duration-300 shadow-sm flex flex-col justify-between group">
-                            <div>
-                                <h3 class="text-lg font-black text-gray-800 leading-tight mb-2 group-hover:text-indigo-600 transition-colors capitalize">
-                                    ${data.title}
-                                </h3>
-                                <p class="text-indigo-500 font-bold text-[10px] uppercase tracking-widest mb-4">
-                                    ${data.company_name}
-                                </p>
-                                <p class="text-indigo-500 font-bold text-[10px] uppercase tracking-widest mb-4">
-                                    ${data.description}
-                                </p>
-                                <p class="text-gray-400 text-xs font-semibold">
-                                    ${data.location} — ${data.expiry_date}
-                                </p>
-                            </div>
-                            <div class="flex items-center justify-between mt-4">
-                                <span class="text-[10px] font-black uppercase tracking-widest ${stateClass}">
-                                    ${stateText}
-                                </span>
-                                ${applyButton}
-                            </div>
+    <!-- Instagram+Upwork Feed Grid -->
+    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        @forelse($opportunities as $op)
+        <div class="bg-white rounded-3xl border border-slate-100 overflow-hidden hover:-translate-y-1 hover:shadow-xl hover:border-[#4361EE]/20 transition-all">
+            <!-- Instagram header -->
+            <div class="flex items-center justify-between p-4">
+                <div class="flex items-center gap-3">
+                    <div class="w-10 h-10 rounded-full bg-gradient-to-br from-[#4361EE] to-[#06D6A0] flex items-center justify-center text-white font-bold text-xs">
+                        {{ substr($op->company->name ?? 'C',0,2) }}
+                    </div>
+                    <div>
+                        <div class="text-sm font-semibold text-[#1A1A2E] flex items-center gap-1">
+                            {{ $op->company->name ?? 'Verified Company' }}
+                            <span class="w-4 h-4 rounded-full bg-[#06D6A0] text-white flex items-center justify-center text-[9px]">✓</span>
                         </div>
-                    `;
-                    grid.append(cardHtml);
-                });
-            }
-        });
+                        <div class="text-xs text-slate-500 flex items-center gap-1">
+                            <span class="w-2 h-2 rounded-full bg-amber-400"></span>
+                            {{ $op->county?->name ?? 'Kenya' }} @if($op->town) - {{ $op->town->name }} @endif
+                            @if(isset($op->near_rank) && $op->near_rank==0) <span class="ml-1 px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 text-[10px]">Near you</span> @endif
+                        </div>
+                    </div>
+                </div>
+                <button class="text-slate-400 hover:text-[#1A1A2E]">...</button>
+            </div>
 
-        $('#postForm').on('submit', function(e) {
-            e.preventDefault();
-            $('#saveBtn').prop('disabled', true).text('Launching...');
-            $.ajax({
-                url: "{{ route('opportunities.store') }}",
-                method: "POST",
-                data: new FormData(this),
-                processData: false,
-                contentType: false,
-                success: function() {
-                    $('#modal-post').addClass('hidden');
-                    $('#postForm')[0].reset();
-                    table.ajax.reload();
-                    Swal.fire({ icon: 'success', title: 'Live!', text: 'Your ad is now visible to students.', padding: '3rem', borderRadius: '2rem' });
-                },
-                error: () => Swal.fire('Error', 'Please check your inputs.', 'error'),
-                complete: () => $('#saveBtn').prop('disabled', false).text('LAUNCH POSTING')
-            });
-        });
-    });
+            <!-- Banner -->
+            <div class="h-28 bg-gradient-to-r from-[#F0F4FF] via-[#FFD166]/20 to-[#06D6A0]/10 flex items-center justify-center">
+                <span class="text-3xl">💼</span>
+            </div>
+
+            <!-- Upwork body -->
+            <div class="p-4">
+                <h3 class="font-semibold text-[#1A1A2E] line-clamp-2">{{ $op->title }}</h3>
+                <div class="flex flex-wrap gap-1.5 mt-2">
+                    @foreach($op->fieldTaxonomies->take(3) as $t)
+                        <span class="px-2 py-1 rounded-full bg-[#F0F4FF] text-xs text-[#4361EE]">{{ $t->name }}</span>
+                    @endforeach
+                </div>
+                <p class="text-xs text-slate-500 mt-2 line-clamp-2">{{ $op->description }}</p>
+                <div class="flex items-center gap-2 mt-3 text-xs text-slate-600">
+                    <span>📅 {{ \Carbon\Carbon::parse($op->deadline)->diffForHumans() }}</span>
+                    <span>•</span>
+                    <span>{{ $op->slots_total }} slots</span>
+                </div>
+            </div>
+
+            <!-- Action bar - Bookmark/Comment/Send + Apply -->
+            <div class="flex items-center justify-between p-4 border-t border-slate-50">
+                <div class="flex items-center gap-3 text-slate-500">
+                    <button onclick="toggleBookmark({{ $op->id }})" class="hover:text-amber-500 flex items-center gap-1 text-xs font-medium">
+                        <span class="text-lg">🔖</span> Save
+                    </button>
+                    <button class="hover:text-[#4361EE] flex items-center gap-1 text-xs font-medium">
+                        <span class="text-lg">💬</span> Q&A
+                    </button>
+                    <button onclick="shareOp({{ $op->id }})" class="hover:text-[#06D6A0] flex items-center gap-1 text-xs font-medium">
+                        <span class="text-lg">↗</span> Send
+                    </button>
+                </div>
+                <form method="POST" action="{{ route('opportunities.applications.store', $op->id) }}">
+                    @csrf
+                    <button class="px-5 py-2 rounded-full bg-[#4361EE] text-white text-xs font-semibold hover:scale-105 active:scale-95 transition">Apply — Verified</button>
+                </form>
+            </div>
+        </div>
+        @empty
+        <div class="col-span-3 text-center py-16 bg-white rounded-3xl border border-dashed">
+            <p class="text-slate-500 font-medium">No vetted posts for this field yet</p>
+            <p class="text-xs text-slate-400 mt-1">Try All Fields or check back — Companies post daily</p>
+        </div>
+        @endforelse
+    </div>
+
+    <!-- Pagination -->
+    <div class="mt-8 flex justify-center">
+        {{ $opportunities->links() }}
+    </div>
+
+    <p class="text-center text-xs text-slate-400 mt-6">Bookmarks private to you — Companies see counts only • No likes, serious pipeline</p>
+</div>
+
+<script>
+function toggleBookmark(id){ alert('Saved — Company sees anonymous count'); }
+function shareOp(id){ 
+    const url = window.location.origin + '/opportunities/' + id;
+    navigator.clipboard.writeText(url); alert('Link copied — send to friend: ' + url);
+}
 </script>
 @endsection

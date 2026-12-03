@@ -1,0 +1,45 @@
+<?php
+declare(strict_types=1);
+namespace App\Http\Controllers;
+use App\Models\Application;
+use App\Models\Opportunity;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\View\View;
+class OpportunityApplicationController extends Controller
+{
+    public function store(Opportunity $opportunity): RedirectResponse
+    {
+        $user = auth()->user();
+        abort_unless($user->student, 403);
+        $this->authorize('create', [Application::class, $opportunity]);
+        $exists = Application::where('opportunity_id', $opportunity->id)->where('user_id', $user->id)->exists();
+        abort_if($exists, 409, 'Already applied');
+        Application::create([
+            'opportunity_id' => $opportunity->id,
+            'student_id' => $user->student->id,
+            'user_id' => $user->id,
+            'status' => 'pending',
+        ]);
+        return redirect()->route('student.applications.index')->with('status','Application sent — verified.');
+    }
+    public function indexStudent(): View
+    {
+        $apps = Application::where('user_id', auth()->id())->with(['opportunity.company'])->latest()->paginate(12);
+        return view('student.applications', ['applications' => $apps]);
+    }
+    public function index(Opportunity $opportunity): View
+    {
+        $this->authorize('viewAny', [Application::class, $opportunity]);
+        $applications = Application::where('opportunity_id', $opportunity->id)->with(['student.user','user'])->paginate(20);
+        return view('company.applications.index', compact('opportunity','applications'));
+    }
+    public function update(Opportunity $opportunity, Application $application): RedirectResponse
+    {
+        $this->authorize('update', $application);
+        abort_unless($application->opportunity_id === $opportunity->id, 404);
+        abort_if($application->user_id === auth()->id(), 403);
+        $status = request()->validate(['status'=>'required|in:accepted,rejected'])['status'];
+        $application->update(['status'=>$status, 'responded_at'=>now()]);
+        return back()->with('status', $status === 'accepted' ? 'Accepted — Verified Placement Confirmed.' : 'Rejected — Position Filled.');
+    }
+}
