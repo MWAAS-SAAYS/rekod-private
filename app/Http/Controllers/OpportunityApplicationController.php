@@ -2,6 +2,7 @@
 declare(strict_types=1);
 namespace App\Http\Controllers;
 use App\Models\Application;
+use App\Models\AuditLog;
 use App\Models\Opportunity;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\View\View;
@@ -36,6 +37,7 @@ class OpportunityApplicationController extends Controller
         abort_if($application->user_id === auth()->id(), 403);
         $status = request()->validate(['status'=>'required|in:accepted,rejected'])['status'];
         $application->update(['status'=>$status, 'responded_at'=>now()]);
+        AuditLog::create(['user_id'=>auth()->id(),'action'=>$status,'target_type'=>Application::class,'target_id'=>$application->id,'metadata'=>['opportunity_id'=>$opportunity->id],'ip_address'=>request()->ip()]);
         return back()->with('status', $status === 'accepted' ? 'Accepted — Verified Placement Confirmed.' : 'Rejected — Position Filled.');
     }
     public function bulkUpdate(Opportunity $opportunity): RedirectResponse
@@ -43,6 +45,7 @@ class OpportunityApplicationController extends Controller
         $this->authorize('viewAny', [Application::class, $opportunity]);
         $data = request()->validate(['ids'=>'required|array','ids.*'=>'integer','status'=>'required|in:accepted,rejected']);
         $count = Application::where('opportunity_id', $opportunity->id)->whereIn('id', $data['ids'])->update(['status'=>$data['status'],'responded_at'=>now()]);
+        foreach($data['ids'] as $id) AuditLog::create(['user_id'=>auth()->id(),'action'=>'bulk_'.$data['status'],'target_type'=>Application::class,'target_id'=>$id,'metadata'=>['opportunity_id'=>$opportunity->id],'ip_address'=>request()->ip()]);
         return back()->with('status', $count.' applications '.$data['status'].' — bulk verified');
     }
     private function companyScore($companyId): array

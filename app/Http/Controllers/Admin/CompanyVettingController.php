@@ -23,6 +23,17 @@ class CompanyVettingController extends Controller
         $company->update(['vetting_status'=>$data['vetting_status'], 'vetting_notes'=>$data['notes'] ?? null, 'vetted_at'=>now(), 'vetted_by'=>auth()->id()]);
         return back()->with('status', $data['vetting_status']==='approved' ? 'Company approved — Verified.' : 'Company rejected.');
     }
+    public function show(\App\Models\Company $company): View
+    {
+        $company->load(['county','town']);
+        $docs = \App\Models\CompanyDocument::where('company_id', $company->id)->latest()->get();
+        return view('admin.companies.show', compact('company','docs'));
+    }
+    public function verifyDoc(\App\Models\CompanyDocument $doc): \Illuminate\Http\RedirectResponse
+    {
+        $doc->update(['verified'=>true,'verified_by'=>auth()->id(),'verified_at'=>now()]);
+        return back()->with('status','Document verified — manual V1 (auto KRA shelved)');
+    }
     public function metrics(): View
     {
         $snapshots = \App\Models\MetricsSnapshot::latest()->take(12)->get();
