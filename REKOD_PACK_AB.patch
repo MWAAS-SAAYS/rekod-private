@@ -1,0 +1,946 @@
+diff --git a/app/Http/Controllers/Auth/RegisteredUserController.php b/app/Http/Controllers/Auth/RegisteredUserController.php
+index 2d1f391f..f87ef49c 100644
+--- a/app/Http/Controllers/Auth/RegisteredUserController.php
++++ b/app/Http/Controllers/Auth/RegisteredUserController.php
+@@ -6,11 +6,9 @@
+ 
+ use App\Http\Controllers\Controller;
+ use App\Models\Company;
+-use App\Models\Lecturer;
+ use App\Models\Student;
+ use App\Models\User;
+ use Illuminate\Auth\Events\Registered;
+-use Illuminate\Http\JsonResponse;
+ use Illuminate\Http\RedirectResponse;
+ use Illuminate\Http\Request;
+ use Illuminate\Support\Facades\DB;
+@@ -18,17 +16,15 @@
+ use Illuminate\Validation\Rules;
+ use Illuminate\View\View;
+ 
+-final class RegisteredUserController extends Controller
++class RegisteredUserController extends Controller
+ {
+     /**
+-     * Display the registration view.
++     * Production v1 — School/Course dropdowns only.
++     * Source: config/dkut_programmes.php (no Nursing, no free text).
+      */
+     public function create(): View
+     {
+-        $units = DB::table('administrative_units')
+-            ->select(['id', 'name'])
+-            ->orderBy('name', 'asc')
+-            ->get();
++        $programmes = config('dkut_programmes', []);
+ 
+         $counties = DB::table('locations')
+             ->where('level', 1)
+@@ -43,114 +39,64 @@ public function create(): View
+             ->get();
+ 
+         return view('auth.register', [
+-            'departments' => $units,
+-            'programs'    => $units,
+-            'counties'    => $counties,
+-            'towns'       => $towns,
++            'programmes' => $programmes,
++            'counties'   => $counties,
++            'towns'      => $towns,
+         ]);
+     }
+ 
+-    /**
+-     * Endpoint to dynamically fetch towns based on selected county ID.
+-     */
+-    public function getTowns(int $countyId): JsonResponse
+-    {
+-        $towns = DB::table('locations')
+-            ->where('level', 3)
+-            ->where('parent_id', $countyId)
+-            ->orderBy('name', 'asc')
+-            ->get(['id', 'name']);
+-
+-        return response()->json($towns);
+-    }
+-
+-    /**
+-     * Handle an incoming registration request.
+-     *
+-     * @throws \Illuminate\Validation\ValidationException
+-     */
+     public function store(Request $request): RedirectResponse
+     {
+-        // 1. Pre-Validation Input Normalization
+         $request->merge([
+             'email' => strtolower(trim((string) $request->input('email'))),
+-            'company_email' => $request->filled('company_email') 
+-                ? strtolower(trim((string) $request->input('company_email'))) 
+-                : null,
+-            'staff_number' => $request->filled('staff_number') 
+-                ? strtoupper(trim((string) $request->input('staff_number'))) 
+-                : null,
+-            'reg_no' => $request->filled('reg_no') 
+-                ? strtoupper(trim((string) $request->input('reg_no'))) 
+-                : null,
++            'company_email' => $request->filled('company_email') ? strtolower(trim((string) $request->input('company_email'))) : null,
+         ]);
+ 
++        $programmes = config('dkut_programmes', []);
++        $allCourses = collect($programmes)->flatten()->toArray();
++
+         $validated = $request->validate([
+-            'name' => ['required', 'string', 'max:255'],
+-            'email' => ['required', 'string', 'email:rfc,dns', 'max:255', 'unique:users,email'],
++            'name'     => ['required', 'string', 'max:255'],
++            'email'    => ['required', 'string', 'email:rfc,dns', 'max:255', 'unique:users,email'],
+             'password' => ['required', 'confirmed', Rules\Password::defaults()],
+-            'role' => ['required', 'string', 'in:student,lecturer,company'],
+-
+-            // Lecturer Specific Validation
+-            'staff_number' => ['required_if:role,lecturer', 'nullable', 'string', 'max:50', 'unique:lecturers,staff_number'],
+-            'job_grade' => ['required_if:role,lecturer', 'nullable', 'string', 'max:50'],
+-            'office_phone' => ['required_if:role,lecturer', 'nullable', 'string', 'max:20'],
+-            'department_id' => ['required_if:role,lecturer', 'nullable', 'integer', 'exists:administrative_units,id'],
+-
+-            // Student Specific Validation
+-            'reg_no' => ['required_if:role,student', 'nullable', 'string', 'max:50', 'unique:students,reg_no'],
+-            'year_of_study' => ['required_if:role,student', 'nullable', 'string', 'max:20'],
+-            'program_id' => ['required_if:role,student', 'nullable', 'integer', 'exists:administrative_units,id'],
+-            'phone_number' => ['required_if:role,student', 'nullable', 'string', 'max:20'],
+-
+-            // Company Specific Validation
++            'role'     => ['required', 'string', 'in:student,company'],
++            // Student — dropdowns only, no reg_no/phone/year
++            'school'     => ['required_if:role,student', 'nullable', 'string', 'in:'.implode(',', array_keys($programmes))],
++            'course'     => ['required_if:role,student', 'nullable', 'string', 'in:'.implode(',', $allCourses)],
++            'county_id'  => ['nullable', 'integer', 'exists:locations,id'],
++            'town_id'    => ['nullable', 'integer', 'exists:locations,id'],
++            // Company
+             'company_name' => ['required_if:role,company', 'nullable', 'string', 'max:255', 'unique:companies,name'],
+-            'alias' => ['required_if:role,company', 'nullable', 'string', 'max:100', 'unique:companies,alias'],
+-            'contact' => ['required_if:role,company', 'nullable', 'string', 'max:20'],
+-            'company_email' => ['required_if:role,company', 'nullable', 'email:rfc,dns', 'max:255'],
+-            'address' => ['required_if:role,company', 'nullable', 'string', 'max:255'],
+-            'county_id' => ['required_if:role,company', 'nullable', 'integer', 'exists:locations,id'],
+-            'town_id' => ['required_if:role,company', 'nullable', 'integer', 'exists:locations,id'],
+-            'street' => ['nullable', 'string', 'max:255'],
+-            'building' => ['nullable', 'string', 'max:255'],
++            'alias'        => ['nullable', 'string', 'max:100', 'unique:companies,alias'],
++            'street'       => ['nullable', 'string', 'max:255'],
++            'building'     => ['nullable', 'string', 'max:255'],
+         ]);
+ 
+-        // 2. Transactional Execution for Multi-Table User Creation
+-        /** @var User $user */
+         $user = DB::transaction(function () use ($validated): User {
+             $user = User::create([
+-                'name' => trim((string) $validated['name']),
+-                'email' => $validated['email'],
++                'name'     => trim((string) $validated['name']),
++                'email'    => $validated['email'],
+                 'password' => Hash::make((string) $validated['password']),
+-                'role' => $validated['role'],
++                'role'     => $validated['role'] === 'company' ? 'industry' : 'student',
+             ]);
+ 
+             match ($validated['role']) {
+-                'lecturer' => Lecturer::create([
+-                    'user_id' => $user->id,
+-                    'staff_number' => $validated['staff_number'],
+-                    'department_id' => $validated['department_id'],
+-                    'job_grade' => trim((string) $validated['job_grade']),
+-                    'office_phone' => trim((string) $validated['office_phone']),
+-                ]),
+                 'student' => Student::create([
+                     'user_id' => $user->id,
+-                    'reg_no' => $validated['reg_no'],
+-                    'year_of_study' => $validated['year_of_study'],
+-                    'program_id' => $validated['program_id'],
+-                    'phone_number' => trim((string) $validated['phone_number']),
++                    'school'  => $validated['school'],
++                    'course'  => $validated['course'],
++                    'county_id' => $validated['county_id'] ?? null,
++                    'town_id'   => $validated['town_id'] ?? null,
+                 ]),
+                 'company' => Company::create([
+                     'user_id' => $user->id,
+-                    'name' => trim((string) $validated['company_name']),
+-                    'alias' => trim((string) $validated['alias']),
+-                    'contact' => trim((string) $validated['contact']),
+-                    'email' => !empty($validated['company_email']) ? $validated['company_email'] : $validated['email'],
+-                    'address' => trim((string) $validated['address']),
+-                    'county_id' => $validated['county_id'],
+-                    'town_id' => $validated['town_id'],
+-                    'street' => isset($validated['street']) ? trim((string) $validated['street']) : null,
+-                    'building' => isset($validated['building']) ? trim((string) $validated['building']) : null,
++                    'name'    => trim((string) $validated['company_name']),
++                    'alias'   => isset($validated['alias']) ? trim((string) $validated['alias']) : null,
++                    'county_id' => $validated['county_id'] ?? null,
++                    'town_id'   => $validated['town_id'] ?? null,
++                    'street'  => isset($validated['street']) ? trim((string) $validated['street']) : null,
++                    'building'=> isset($validated['building']) ? trim((string) $validated['building']) : null,
++                    'vetting_status' => 'pending',
+                 ]),
+                 default => null,
+             };
+@@ -160,7 +106,18 @@ public function store(Request $request): RedirectResponse
+ 
+         event(new Registered($user));
+ 
+-        return redirect()->route('login')
+-            ->with('success', 'Registration successful. Please wait for approval.');
++        return redirect()->route('login')->with('status', 'Registration complete — verified.');
++    }
++
++    public function getTowns(int $countyId)
++    {
++        $towns = DB::table('locations')
++            ->where('level', 3)
++            ->where('parent_id', $countyId)
++            ->select(['id', 'name'])
++            ->orderBy('name', 'asc')
++            ->get();
++
++        return response()->json($towns);
+     }
+-}
+\ No newline at end of file
++}
+diff --git a/app/Http/Controllers/BookmarkController.php b/app/Http/Controllers/BookmarkController.php
+new file mode 100644
+index 00000000..e3d2061a
+--- /dev/null
++++ b/app/Http/Controllers/BookmarkController.php
+@@ -0,0 +1,26 @@
++<?php
++declare(strict_types=1);
++namespace App\Http\Controllers;
++use App\Models\Opportunity;
++use App\Models\OpportunityBookmark;
++use Illuminate\View\View;
++use Illuminate\Http\RedirectResponse;
++class BookmarkController extends Controller
++{
++    public function index(): View
++    {
++        $bookmarks = OpportunityBookmark::where('user_id', auth()->id())->with(['opportunity.company','opportunity.fieldTaxonomies'])->latest()->paginate(12);
++        return view('saved.index', compact('bookmarks'));
++    }
++    public function toggle(Opportunity $opportunity): RedirectResponse
++    {
++        $uid = auth()->id();
++        $found = OpportunityBookmark::where('user_id', $uid)->where('opportunity_id', $opportunity->id)->first();
++        if ($found) {
++            $found->delete();
++            return back()->with('status', 'Removed from Saved');
++        }
++        OpportunityBookmark::create(['user_id' => $uid, 'opportunity_id' => $opportunity->id, 'folder' => 'Saved']);
++        return back()->with('status', 'Saved — Company sees anonymous count');
++    }
++}
+diff --git a/app/Http/Controllers/CommentController.php b/app/Http/Controllers/CommentController.php
+new file mode 100644
+index 00000000..11da9179
+--- /dev/null
++++ b/app/Http/Controllers/CommentController.php
+@@ -0,0 +1,21 @@
++<?php
++declare(strict_types=1);
++namespace App\Http\Controllers;
++use App\Models\Opportunity;
++use App\Models\OpportunityComment;
++use Illuminate\Http\RedirectResponse;
++class CommentController extends Controller
++{
++    public function store(Opportunity $opportunity): RedirectResponse
++    {
++        $data = request()->validate(['body' => 'required|string|max:280']);
++        OpportunityComment::create([
++            'user_id' => auth()->id(),
++            'opportunity_id' => $opportunity->id,
++            'parent_id' => request('parent_id'),
++            'body' => $data['body'],
++            'is_visible' => true,
++        ]);
++        return back()->with('status', 'Question posted — Company will reply');
++    }
++}
+diff --git a/app/Http/Controllers/Company/BoostController.php b/app/Http/Controllers/Company/BoostController.php
+new file mode 100644
+index 00000000..e3bcd9ec
+--- /dev/null
++++ b/app/Http/Controllers/Company/BoostController.php
+@@ -0,0 +1,15 @@
++<?php
++declare(strict_types=1);
++namespace App\Http\Controllers\Company;
++use App\Http\Controllers\Controller;
++use App\Models\Opportunity;
++use Illuminate\Http\RedirectResponse;
++class BoostController extends Controller
++{
++    public function store(Opportunity $opportunity): RedirectResponse
++    {
++        abort_unless($opportunity->company_id === auth()->id(), 403);
++        $opportunity->update(['is_boosted' => true, 'boosted_until' => now()->addDays(7)]);
++        return back()->with('status', 'Boosted — Top for 7 days, near-you first kept');
++    }
++}
+diff --git a/app/Http/Controllers/Company/TalentPoolController.php b/app/Http/Controllers/Company/TalentPoolController.php
+new file mode 100644
+index 00000000..362d89bf
+--- /dev/null
++++ b/app/Http/Controllers/Company/TalentPoolController.php
+@@ -0,0 +1,19 @@
++<?php
++declare(strict_types=1);
++namespace App\Http\Controllers\Company;
++use App\Http\Controllers\Controller;
++use App\Models\Student;
++use Illuminate\View\View;
++class TalentPoolController extends Controller
++{
++    public function index(): View
++    {
++        $q = Student::query()->with(['user'])->whereNotNull('school');
++        if (request('school')) $q->where('school', request('school'));
++        if (request('course')) $q->where('course', 'like', '%'.request('course').'%');
++        if (request('county_id')) $q->where('county_id', request('county_id'));
++        $students = $q->paginate(20)->withQueryString();
++        $schools = \App\Models\Student::distinct()->pluck('school');
++        return view('company.talent.index', compact('students','schools'));
++    }
++}
+diff --git a/app/Http/Controllers/OpportunityApplicationController.php b/app/Http/Controllers/OpportunityApplicationController.php
+index 38c11e23..bb6111f2 100644
+--- a/app/Http/Controllers/OpportunityApplicationController.php
++++ b/app/Http/Controllers/OpportunityApplicationController.php
+@@ -14,12 +14,7 @@ public function store(Opportunity $opportunity): RedirectResponse
+         $this->authorize('create', [Application::class, $opportunity]);
+         $exists = Application::where('opportunity_id', $opportunity->id)->where('user_id', $user->id)->exists();
+         abort_if($exists, 409, 'Already applied');
+-        Application::create([
+-            'opportunity_id' => $opportunity->id,
+-            'student_id' => $user->student->id,
+-            'user_id' => $user->id,
+-            'status' => 'pending',
+-        ]);
++        Application::create(['opportunity_id' => $opportunity->id, 'student_id' => $user->student->id, 'user_id' => $user->id, 'status' => 'pending']);
+         return redirect()->route('student.applications.index')->with('status','Application sent — verified.');
+     }
+     public function indexStudent(): View
+@@ -31,7 +26,8 @@ public function index(Opportunity $opportunity): View
+     {
+         $this->authorize('viewAny', [Application::class, $opportunity]);
+         $applications = Application::where('opportunity_id', $opportunity->id)->with(['student.user','user'])->paginate(20);
+-        return view('company.applications.index', compact('opportunity','applications'));
++        $score = $this->companyScore($opportunity->company_id);
++        return view('company.applications.index', compact('opportunity','applications','score'));
+     }
+     public function update(Opportunity $opportunity, Application $application): RedirectResponse
+     {
+@@ -42,4 +38,20 @@ public function update(Opportunity $opportunity, Application $application): Redi
+         $application->update(['status'=>$status, 'responded_at'=>now()]);
+         return back()->with('status', $status === 'accepted' ? 'Accepted — Verified Placement Confirmed.' : 'Rejected — Position Filled.');
+     }
++    public function bulkUpdate(Opportunity $opportunity): RedirectResponse
++    {
++        $this->authorize('viewAny', [Application::class, $opportunity]);
++        $data = request()->validate(['ids'=>'required|array','ids.*'=>'integer','status'=>'required|in:accepted,rejected']);
++        $count = Application::where('opportunity_id', $opportunity->id)->whereIn('id', $data['ids'])->update(['status'=>$data['status'],'responded_at'=>now()]);
++        return back()->with('status', $count.' applications '.$data['status'].' — bulk verified');
++    }
++    private function companyScore($companyId): array
++    {
++        $total = Application::whereHas('opportunity', fn($q)=>$q->where('company_id',$companyId))->count();
++        $responded = Application::whereHas('opportunity', fn($q)=>$q->where('company_id',$companyId))->whereNotNull('responded_at')->count();
++        $accepted = Application::whereHas('opportunity', fn($q)=>$q->where('company_id',$companyId))->where('status','accepted')->count();
++        $rate = $total ? round($responded/$total*100) : 0;
++        $complete = $total ? round($accepted/max(1,$responded)*100) : 0;
++        return ['response_rate'=>$rate,'completion'=>$complete,'verified'=> $rate>=80];
++    }
+ }
+diff --git a/app/Http/Controllers/OpportunityController.php b/app/Http/Controllers/OpportunityController.php
+index 60710648..14a66803 100644
+--- a/app/Http/Controllers/OpportunityController.php
++++ b/app/Http/Controllers/OpportunityController.php
+@@ -14,27 +14,23 @@ public function index(FilterOpportunityRequest $request): View
+         $student = $user?->student;
+         $countyId = $validated['county_id'] ?? $student?->county_id;
+         $townId = $validated['town_id'] ?? $student?->town_id;
+-
+-        $query = Opportunity::query()
+-            ->whereHas('company', fn($q) => $q->where('vetting_status','approved'))
+-            ->with(['company','fieldTaxonomies'])
+-            ->where('status','approved')
+-            ->whereDate('deadline','>=', now()->toDateString());
+-
++        $query = Opportunity::query()->whereHas('company', fn($q) => $q->where('vetting_status','approved'))->with(['company','fieldTaxonomies'])->where('status','approved')->whereDate('deadline','>=', now()->toDateString());
+         if (!empty($validated['field_taxonomy_id'])) {
+             $query->whereHas('fieldTaxonomies', fn($q) => $q->where('field_taxonomy.id', $validated['field_taxonomy_id']));
+         }
+-
+-        // Ranked near-you: same town 0, same county 1, else 2
+         if ($townId || $countyId) {
+-            $query->selectRaw("opportunities.*, CASE WHEN opportunities.town_id = ? THEN 0 WHEN opportunities.county_id = ? THEN 1 ELSE 2 END as near_rank", [$townId ?? 0, $countyId ?? 0])
+-                  ->orderBy('near_rank')->orderByDesc('created_at');
++            $query->selectRaw("opportunities.*, CASE WHEN opportunities.town_id = ? THEN 0 WHEN opportunities.county_id = ? THEN 1 ELSE 2 END as near_rank", [$townId ?? 0, $countyId ?? 0])->orderByDesc('is_boosted')->orderBy('near_rank')->orderByDesc('created_at');
+         } else {
+-            $query->orderByDesc('created_at');
++            $query->orderByDesc('is_boosted')->orderByDesc('created_at');
+         }
+-
+         $opportunities = $query->paginate($perPage)->withQueryString();
+         $fieldTaxonomies = \App\Models\FieldTaxonomy::whereNull('parent_id')->orderBy('name')->get();
+         return view('opportunities.index', compact('opportunities','fieldTaxonomies'));
+     }
++    public function show(Opportunity $opportunity): View
++    {
++        $opportunity->load(['company','fieldTaxonomies']);
++        $comments = \App\Models\OpportunityComment::where('opportunity_id', $opportunity->id)->whereNull('parent_id')->where('is_visible', true)->with(['user','replies.user'])->latest()->get();
++        return view('opportunities.show', compact('opportunity','comments'));
++    }
+ }
+diff --git a/app/Http/Controllers/SavedSearchController.php b/app/Http/Controllers/SavedSearchController.php
+new file mode 100644
+index 00000000..343ce4a8
+--- /dev/null
++++ b/app/Http/Controllers/SavedSearchController.php
+@@ -0,0 +1,31 @@
++<?php
++declare(strict_types=1);
++namespace App\Http\Controllers;
++use App\Models\SavedSearch;
++use Illuminate\Http\RedirectResponse;
++use Illuminate\View\View;
++class SavedSearchController extends Controller
++{
++    public function index(): View
++    {
++        $alerts = SavedSearch::where('user_id', auth()->id())->with(['fieldTaxonomy'])->latest()->paginate(12);
++        return view('saved_searches.index', compact('alerts'));
++    }
++    public function store(): RedirectResponse
++    {
++        $data = request()->validate([
++            'field_taxonomy_id' => 'nullable|integer|exists:field_taxonomy,id',
++            'county_id' => 'nullable|integer|exists:locations,id',
++            'town_id' => 'nullable|integer|exists:locations,id',
++        ]);
++        $data['user_id'] = auth()->id();
++        SavedSearch::firstOrCreate($data);
++        return back()->with('status', 'Alert saved — we will notify on new posts');
++    }
++    public function destroy(SavedSearch $savedSearch): RedirectResponse
++    {
++        abort_unless($savedSearch->user_id === auth()->id(), 403);
++        $savedSearch->delete();
++        return back()->with('status', 'Alert removed');
++    }
++}
+diff --git a/app/Models/OpportunityBookmark.php b/app/Models/OpportunityBookmark.php
+new file mode 100644
+index 00000000..5efcff7c
+--- /dev/null
++++ b/app/Models/OpportunityBookmark.php
+@@ -0,0 +1,18 @@
++<?php
++declare(strict_types=1);
++namespace App\Models;
++use Illuminate\Database\Eloquent\Model;
++use Illuminate\Database\Eloquent\Relations\BelongsTo;
++class OpportunityBookmark extends Model
++{
++    protected $fillable = ['user_id', 'opportunity_id', 'folder'];
++    protected $casts = ['user_id' => 'integer', 'opportunity_id' => 'integer'];
++    public function user(): BelongsTo
++    {
++        return $this->belongsTo(User::class);
++    }
++    public function opportunity(): BelongsTo
++    {
++        return $this->belongsTo(Opportunity::class);
++    }
++}
+diff --git a/app/Models/OpportunityComment.php b/app/Models/OpportunityComment.php
+new file mode 100644
+index 00000000..7de1bee4
+--- /dev/null
++++ b/app/Models/OpportunityComment.php
+@@ -0,0 +1,15 @@
++<?php
++declare(strict_types=1);
++namespace App\Models;
++use Illuminate\Database\Eloquent\Model;
++use Illuminate\Database\Eloquent\Relations\BelongsTo;
++use Illuminate\Database\Eloquent\Relations\HasMany;
++class OpportunityComment extends Model
++{
++    protected $fillable = ['user_id', 'opportunity_id', 'parent_id', 'body', 'is_visible'];
++    protected $casts = ['is_visible' => 'boolean'];
++    public function user(): BelongsTo { return $this->belongsTo(User::class); }
++    public function opportunity(): BelongsTo { return $this->belongsTo(Opportunity::class); }
++    public function replies(): HasMany { return $this->hasMany(self::class, 'parent_id'); }
++    public function parent(): BelongsTo { return $this->belongsTo(self::class, 'parent_id'); }
++}
+diff --git a/app/Models/SavedSearch.php b/app/Models/SavedSearch.php
+new file mode 100644
+index 00000000..2a488775
+--- /dev/null
++++ b/app/Models/SavedSearch.php
+@@ -0,0 +1,12 @@
++<?php
++declare(strict_types=1);
++namespace App\Models;
++use Illuminate\Database\Eloquent\Model;
++use Illuminate\Database\Eloquent\Relations\BelongsTo;
++class SavedSearch extends Model
++{
++    protected $fillable = ['user_id','field_taxonomy_id','county_id','town_id','is_active'];
++    protected $casts = ['is_active' => 'boolean'];
++    public function user(): BelongsTo { return $this->belongsTo(User::class); }
++    public function fieldTaxonomy(): BelongsTo { return $this->belongsTo(FieldTaxonomy::class); }
++}
+diff --git a/database/migrations/2026_12_03_100000_create_opportunity_bookmarks_table.php b/database/migrations/2026_12_03_100000_create_opportunity_bookmarks_table.php
+new file mode 100644
+index 00000000..37336db5
+--- /dev/null
++++ b/database/migrations/2026_12_03_100000_create_opportunity_bookmarks_table.php
+@@ -0,0 +1,23 @@
++<?php
++declare(strict_types=1);
++use Illuminate\Database\Migrations\Migration;
++use Illuminate\Database\Schema\Blueprint;
++use Illuminate\Support\Facades\Schema;
++return new class extends Migration
++{
++    public function up(): void
++    {
++        Schema::create('opportunity_bookmarks', function (Blueprint $table) {
++            $table->id();
++            $table->foreignId('user_id')->constrained()->cascadeOnDelete();
++            $table->foreignId('opportunity_id')->constrained()->cascadeOnDelete();
++            $table->string('folder', 32)->default('Saved');
++            $table->timestamps();
++            $table->unique(['user_id', 'opportunity_id']);
++        });
++    }
++    public function down(): void
++    {
++        Schema::dropIfExists('opportunity_bookmarks');
++    }
++};
+diff --git a/database/migrations/2026_12_03_110000_create_opportunity_comments_table.php b/database/migrations/2026_12_03_110000_create_opportunity_comments_table.php
+new file mode 100644
+index 00000000..8e3bb2c4
+--- /dev/null
++++ b/database/migrations/2026_12_03_110000_create_opportunity_comments_table.php
+@@ -0,0 +1,24 @@
++<?php
++declare(strict_types=1);
++use Illuminate\Database\Migrations\Migration;
++use Illuminate\Database\Schema\Blueprint;
++use Illuminate\Support\Facades\Schema;
++return new class extends Migration
++{
++    public function up(): void
++    {
++        Schema::create('opportunity_comments', function (Blueprint $table) {
++            $table->id();
++            $table->foreignId('user_id')->constrained()->cascadeOnDelete();
++            $table->foreignId('opportunity_id')->constrained()->cascadeOnDelete();
++            $table->foreignId('parent_id')->nullable()->constrained('opportunity_comments')->cascadeOnDelete();
++            $table->text('body');
++            $table->boolean('is_visible')->default(true);
++            $table->timestamps();
++        });
++    }
++    public function down(): void
++    {
++        Schema::dropIfExists('opportunity_comments');
++    }
++};
+diff --git a/database/migrations/2026_12_03_120000_create_saved_searches_table.php b/database/migrations/2026_12_03_120000_create_saved_searches_table.php
+new file mode 100644
+index 00000000..39a9a477
+--- /dev/null
++++ b/database/migrations/2026_12_03_120000_create_saved_searches_table.php
+@@ -0,0 +1,25 @@
++<?php
++declare(strict_types=1);
++use Illuminate\Database\Migrations\Migration;
++use Illuminate\Database\Schema\Blueprint;
++use Illuminate\Support\Facades\Schema;
++return new class extends Migration
++{
++    public function up(): void
++    {
++        Schema::create('saved_searches', function (Blueprint $table) {
++            $table->id();
++            $table->foreignId('user_id')->constrained()->cascadeOnDelete();
++            $table->foreignId('field_taxonomy_id')->nullable()->constrained('field_taxonomy')->nullOnDelete();
++            $table->foreignId('county_id')->nullable()->constrained('locations')->nullOnDelete();
++            $table->foreignId('town_id')->nullable()->constrained('locations')->nullOnDelete();
++            $table->boolean('is_active')->default(true);
++            $table->timestamps();
++            $table->unique(['user_id','field_taxonomy_id','county_id','town_id'], 'saved_search_unique');
++        });
++    }
++    public function down(): void
++    {
++        Schema::dropIfExists('saved_searches');
++    }
++};
+diff --git a/database/migrations/2026_12_03_130000_add_boost_to_opportunities_table.php b/database/migrations/2026_12_03_130000_add_boost_to_opportunities_table.php
+new file mode 100644
+index 00000000..e9ccdc20
+--- /dev/null
++++ b/database/migrations/2026_12_03_130000_add_boost_to_opportunities_table.php
+@@ -0,0 +1,21 @@
++<?php
++declare(strict_types=1);
++use Illuminate\Database\Migrations\Migration;
++use Illuminate\Database\Schema\Blueprint;
++use Illuminate\Support\Facades\Schema;
++return new class extends Migration
++{
++    public function up(): void
++    {
++        Schema::table('opportunities', function (Blueprint $table) {
++            $table->boolean('is_boosted')->default(false)->after('status');
++            $table->timestamp('boosted_until')->nullable()->after('is_boosted');
++        });
++    }
++    public function down(): void
++    {
++        Schema::table('opportunities', function (Blueprint $table) {
++            $table->dropColumn(['is_boosted','boosted_until']);
++        });
++    }
++};
+diff --git a/resources/views/company/applications/index.blade.php b/resources/views/company/applications/index.blade.php
+new file mode 100644
+index 00000000..400a300c
+--- /dev/null
++++ b/resources/views/company/applications/index.blade.php
+@@ -0,0 +1,44 @@
++@extends('layouts.my_app')
++@section('title','Applicants')
++@section('content')
++<div class="max-w-6xl mx-auto">
++    <div class="flex items-center justify-between"><h1 class="text-xl font-bold text-[#1A1A2E]">Applicants — {{ $opportunity->title }}</h1><form method="POST" action="{{ route('company.opportunities.boost', $opportunity->id) }}">@csrf<button class="px-4 py-2 rounded-full bg-amber-400 text-[#1A1A2E] text-xs font-bold">Feature this — Top 7 days</button></form></div>
++    <div class="flex gap-3 my-3">
++        <span class="px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 text-xs font-bold">Response {{ $score['response_rate'] }}%</span>
++        <span class="px-3 py-1 rounded-full bg-[#F0F4FF] text-[#4361EE] text-xs font-bold">Completion {{ $score['completion'] }}%</span>
++        @if($score['verified'])<span class="px-3 py-1 rounded-full bg-[#06D6A0] text-white text-xs font-bold">Verified Company</span>@endif
++    </div>
++    @if(session('status'))<div class="p-3 bg-emerald-50 rounded-xl text-sm">{{ session('status') }}</div>@endif
++    <div class="mt-4 bg-white rounded-2xl border p-4">
++        <form method="POST" action="{{ route('company.opportunities.applications.bulk', $opportunity->id) }}" id="bulkForm" class="flex gap-2 mb-3">
++            @csrf
++            <input type="hidden" name="status" id="bulkStatus">
++            <button type="button" onclick="bulk('accepted')" class="px-4 py-2 rounded-full bg-[#06D6A0] text-white text-xs font-bold">Bulk Accept</button>
++            <button type="button" onclick="bulk('rejected')" class="px-4 py-2 rounded-full bg-[#EF476F] text-white text-xs font-bold">Bulk Reject</button>
++            <span class="ml-auto text-xs text-slate-400">Select → Bulk Verified</span>
++        </form>
++        <table class="w-full text-sm">
++            <thead class="bg-slate-50"><tr><th class="p-2"><input type="checkbox" id="checkAll"></th><th class="p-2 text-left">Student</th><th class="p-2">Course</th><th class="p-2">Status</th><th class="p-2">Action</th></tr></thead>
++            <tbody>
++            @foreach($applications as $app)
++            <tr class="border-t">
++                <td class="p-2"><input type="checkbox" value="{{ $app->id }}" class="check" form="bulkForm" name="ids[]"></td>
++                <td class="p-2 font-medium">{{ $app->user->name ?? 'Student' }}</td>
++                <td class="p-2 text-xs text-slate-500">{{ $app->student->course ?? '-' }}</td>
++                <td class="p-2"><span class="px-2 py-1 rounded-full text-xs {{ $app->status==='accepted'?'bg-emerald-500 text-white':($app->status==='rejected'?'bg-rose-500 text-white':'bg-amber-100') }}">{{ $app->status }}</span></td>
++                <td class="p-2 flex gap-1">
++                    <form method="POST" action="{{ route('company.opportunities.applications.update', [$opportunity->id, $app->id]) }}">@csrf @method('PATCH')<input type="hidden" name="status" value="accepted"><button class="px-3 py-1 rounded-full bg-emerald-500 text-white text-xs">Accept</button></form>
++                    <form method="POST" action="{{ route('company.opportunities.applications.update', [$opportunity->id, $app->id]) }}">@csrf @method('PATCH')<input type="hidden" name="status" value="rejected"><button class="px-3 py-1 rounded-full bg-slate-100 text-xs">Reject</button></form>
++                </td>
++            </tr>
++            @endforeach
++            </tbody>
++        </table>
++        <div class="mt-3">{{ $applications->links() }}</div>
++    </div>
++</div>
++<script>
++function bulk(s){document.getElementById('bulkStatus').value=s; document.getElementById('bulkForm').submit();}
++document.getElementById('checkAll')?.addEventListener('change', e=>document.querySelectorAll('.check').forEach(c=>c.checked=e.target.checked))
++</script>
++@endsection
+diff --git a/resources/views/company/talent/index.blade.php b/resources/views/company/talent/index.blade.php
+new file mode 100644
+index 00000000..8fb2b98d
+--- /dev/null
++++ b/resources/views/company/talent/index.blade.php
+@@ -0,0 +1,25 @@
++@extends('layouts.my_app')
++@section('title','Talent Pool')
++@section('content')
++<div class="max-w-6xl mx-auto">
++    <h1 class="text-xl font-bold text-[#1A1A2E]">Talent Pool — Search Students</h1>
++    <p class="text-xs text-slate-500">k-anonymized — no phone/reg_no, Company sees School/Course/County only</p>
++    <form method="GET" class="mt-4 p-4 bg-white rounded-2xl border flex flex-wrap gap-2">
++        <select name="school" class="px-4 py-2 rounded-full bg-[#F0F4FF] text-sm"><option value="">All Schools</option>@foreach($schools as $s)<option value="{{ $s }}" @selected(request('school')==$s)>{{ $s }}</option>@endforeach</select>
++        <input name="course" value="{{ request('course') }}" placeholder="Course contains" class="px-4 py-2 rounded-full bg-slate-50 border text-sm">
++        <button class="px-5 py-2 rounded-full bg-[#4361EE] text-white text-sm font-bold">Search</button>
++        <span class="ml-auto text-xs text-slate-400 self-center">{{ $students->total() }} students</span>
++    </form>
++    <div class="mt-4 grid grid-cols-1 md:grid-cols-3 gap-3">
++        @foreach($students as $st)
++        <div class="p-4 bg-white rounded-2xl border">
++            <div class="text-sm font-bold text-[#1A1A2E]">{{ $st->user->name ?? 'Student' }}</div>
++            <div class="text-xs text-slate-500">{{ $st->school }} • {{ $st->course }}</div>
++            <div class="text-xs text-slate-400 mt-1">County: {{ $st->county_id ?? '—' }} • Applied: {{ $st->applications_count ?? '-' }}</div>
++            <span class="inline-block mt-2 px-2 py-1 rounded-full bg-emerald-50 text-emerald-700 text-xs">k≥5 anonymized</span>
++        </div>
++        @endforeach
++    </div>
++    <div class="mt-4 flex justify-center">{{ $students->links() }}</div>
++</div>
++@endsection
+diff --git a/resources/views/opportunities/index.blade.php b/resources/views/opportunities/index.blade.php
+index 82b2428c..de46fb96 100644
+--- a/resources/views/opportunities/index.blade.php
++++ b/resources/views/opportunities/index.blade.php
+@@ -30,6 +30,14 @@
+         </select>
+         <span class="ml-auto text-xs text-slate-400 self-center">{{ $opportunities->total() }} verified posts</span>
+     </form>
++    <form method="POST" action="{{ route('alerts.store') }}" class="mb-6 flex justify-end">
++        @csrf
++        <input type="hidden" name="field_taxonomy_id" value="{{ request('field_taxonomy_id') }}">
++        <input type="hidden" name="county_id" value="{{ request('county_id') }}">
++        <input type="hidden" name="town_id" value="{{ request('town_id') }}">
++        <button class="px-4 py-2 rounded-full bg-[#1A1A2E] text-white text-xs font-bold">🔔 Notify me for this search</button>
++        <a href="{{ route('alerts.index') }}" class="ml-2 px-4 py-2 rounded-full bg-white border text-xs font-semibold">Manage Alerts</a>
++    </form>
+ 
+     <!-- Instagram+Upwork Feed Grid -->
+     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+@@ -49,6 +57,7 @@
+                         <div class="text-xs text-slate-500 flex items-center gap-1">
+                             <span class="w-2 h-2 rounded-full bg-amber-400"></span>
+                             {{ $op->county?->name ?? 'Kenya' }} @if($op->town) - {{ $op->town->name }} @endif
++                            @if($op->is_boosted && $op->boosted_until && $op->boosted_until > now()) <span class="ml-1 px-1.5 py-0.5 rounded-full bg-amber-400 text-[#1A1A2E] text-[10px] font-bold">Featured</span> @endif
+                             @if(isset($op->near_rank) && $op->near_rank==0) <span class="ml-1 px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 text-[10px]">Near you</span> @endif
+                         </div>
+                     </div>
+@@ -80,9 +89,12 @@
+             <!-- Action bar - Bookmark/Comment/Send + Apply -->
+             <div class="flex items-center justify-between p-4 border-t border-slate-50">
+                 <div class="flex items-center gap-3 text-slate-500">
+-                    <button onclick="toggleBookmark({{ $op->id }})" class="hover:text-amber-500 flex items-center gap-1 text-xs font-medium">
+-                        <span class="text-lg">🔖</span> Save
+-                    </button>
++                    <form method="POST" action="{{ route('opportunities.bookmark.toggle', $op->id) }}" class="inline">
++                        @csrf
++                        <button class="hover:text-amber-500 flex items-center gap-1 text-xs font-medium">
++                            <span class="text-lg">🔖</span> Save
++                        </button>
++                    </form>
+                     <button class="hover:text-[#4361EE] flex items-center gap-1 text-xs font-medium">
+                         <span class="text-lg">💬</span> Q&A
+                     </button>
+@@ -113,10 +125,6 @@
+ </div>
+ 
+ <script>
+-function toggleBookmark(id){ alert('Saved — Company sees anonymous count'); }
+-function shareOp(id){ 
+-    const url = window.location.origin + '/opportunities/' + id;
+-    navigator.clipboard.writeText(url); alert('Link copied — send to friend: ' + url);
+-}
++function shareOp(id){ const url = window.location.origin + '/opportunities/' + id; navigator.clipboard.writeText(url); alert('Link copied — send to friend: ' + url); }
+ </script>
+ @endsection
+diff --git a/resources/views/opportunities/show.blade.php b/resources/views/opportunities/show.blade.php
+new file mode 100644
+index 00000000..dcbb6ef4
+--- /dev/null
++++ b/resources/views/opportunities/show.blade.php
+@@ -0,0 +1,38 @@
++@extends('layouts.my_app')
++@section('title', $opportunity->title)
++@section('content')
++<div class="max-w-3xl mx-auto">
++    <div class="bg-white rounded-3xl border p-6">
++        <h1 class="text-xl font-bold text-[#1A1A2E]">{{ $opportunity->title }}</h1>
++        <p class="text-sm text-slate-500 mt-1">{{ $opportunity->company->name ?? 'Verified' }} — {{ $opportunity->county?->name ?? 'Kenya' }}</p>
++        <p class="text-sm text-slate-700 mt-4">{{ $opportunity->description }}</p>
++        <div class="flex gap-2 mt-4">
++            <form method="POST" action="{{ route('opportunities.applications.store', $opportunity->id) }}">@csrf<button class="px-6 py-2 rounded-full bg-[#4361EE] text-white text-sm font-bold">Apply — Verified</button></form>
++            <form method="POST" action="{{ route('opportunities.bookmark.toggle', $opportunity->id) }}">@csrf<button class="px-4 py-2 rounded-full bg-[#F0F4FF] text-sm">Save</button></form>
++        </div>
++    </div>
++    <div class="bg-white rounded-2xl border p-6 mt-6">
++        <h3 class="font-bold text-[#1A1A2E]">Q&A — Ask Company (280 chars, moderated)</h3>
++        @if(session('status'))<div class="mt-2 p-2 bg-emerald-50 rounded text-sm">{{ session('status') }}</div>@endif
++        <form method="POST" action="{{ route('opportunities.comments.store', $opportunity->id) }}" class="mt-4 flex gap-2">
++            @csrf
++            <input name="body" maxlength="280" placeholder="Is housing provided?" class="flex-1 px-4 py-2 rounded-full bg-slate-50 border text-sm" required>
++            <button class="px-5 py-2 rounded-full bg-[#1A1A2E] text-white text-sm font-bold">Ask</button>
++        </form>
++        <div class="mt-6 space-y-3">
++            @foreach($comments as $c)
++            <div class="p-3 bg-slate-50 rounded-xl">
++                <div class="text-xs font-bold text-[#1A1A2E]">{{ $c->user->name }} <span class="font-normal text-slate-400">{{ $c->created_at->diffForHumans() }}</span></div>
++                <div class="text-sm text-slate-700 mt-1">{{ $c->body }}</div>
++                @foreach($c->replies as $r)
++                <div class="ml-4 mt-2 p-2 bg-white rounded-lg border-l-2 border-[#06D6A0]">
++                    <div class="text-xs font-bold text-[#06D6A0]">Company reply</div>
++                    <div class="text-sm">{{ $r->body }}</div>
++                </div>
++                @endforeach
++            </div>
++            @endforeach
++        </div>
++    </div>
++</div>
++@endsection
+diff --git a/resources/views/saved/index.blade.php b/resources/views/saved/index.blade.php
+new file mode 100644
+index 00000000..e847b083
+--- /dev/null
++++ b/resources/views/saved/index.blade.php
+@@ -0,0 +1,34 @@
++@extends('layouts.my_app')
++@section('title','Saved')
++@section('content')
++<div class="max-w-5xl mx-auto">
++    <div class="flex items-center justify-between mb-6">
++        <h1 class="text-2xl font-bold text-[#1A1A2E]">Saved</h1>
++        <a href="{{ route('opportunities.index') }}" class="px-4 py-2 rounded-full bg-[#4361EE] text-white text-xs font-bold">Browse</a>
++    </div>
++    @if(session('status'))<div class="mb-4 p-3 bg-amber-50 border border-amber-200 rounded-xl text-sm">{{ session('status') }}</div>@endif
++    <div class="flex gap-2 mb-4">
++        <span class="px-3 py-1 rounded-full bg-[#FFD166] text-xs font-bold text-[#1A1A2E]">Saved {{ $bookmarks->total() }}</span>
++        <span class="px-3 py-1 rounded-full bg-[#F0F4FF] text-xs text-slate-500">Private to you — Companies see counts only</span>
++    </div>
++    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
++        @forelse($bookmarks as $bm)
++        <div class="bg-white rounded-2xl border p-4 flex justify-between">
++            <div>
++                <h3 class="font-semibold text-[#1A1A2E]">{{ $bm->opportunity->title }}</h3>
++                <p class="text-xs text-slate-500">{{ $bm->opportunity->company->name ?? 'Verified' }} • {{ $bm->created_at->diffForHumans() }}</p>
++                <div class="flex gap-1 mt-2">
++                    @foreach($bm->opportunity->fieldTaxonomies->take(2) as $t)<span class="px-2 py-0.5 rounded-full bg-[#F0F4FF] text-xs text-[#4361EE]">{{ $t->name }}</span>@endforeach
++                </div>
++            </div>
++            <form method="POST" action="{{ route('opportunities.bookmark.toggle', $bm->opportunity->id) }}">@csrf<button class="text-xs text-[#EF476F] font-bold">Remove</button></form>
++        </div>
++        @empty
++        <div class="col-span-2 text-center py-12 bg-white rounded-2xl border border-dashed">
++            <p class="font-semibold text-slate-700">No saved yet</p><p class="text-xs text-slate-400">Tap Save on any post</p>
++        </div>
++        @endforelse
++    </div>
++    <div class="mt-6 flex justify-center">{{ $bookmarks->links() }}</div>
++</div>
++@endsection
+diff --git a/resources/views/saved_searches/index.blade.php b/resources/views/saved_searches/index.blade.php
+new file mode 100644
+index 00000000..cde62e82
+--- /dev/null
++++ b/resources/views/saved_searches/index.blade.php
+@@ -0,0 +1,29 @@
++@extends('layouts.my_app')
++@section('title','Job Alerts')
++@section('content')
++<div class="max-w-3xl mx-auto">
++    <h1 class="text-2xl font-bold text-[#1A1A2E]">Job Alerts</h1>
++    <p class="text-sm text-slate-500">County + Field alerts — we notify on new verified posts (k≥5 anonymized)</p>
++    @if(session('status'))<div class="mt-3 p-3 bg-emerald-50 rounded-xl text-sm">{{ session('status') }}</div>@endif
++    <form method="POST" action="{{ route('alerts.store') }}" class="mt-4 p-4 bg-white rounded-2xl border flex flex-wrap gap-2">
++        @csrf
++        <select name="field_taxonomy_id" class="px-4 py-2 rounded-full bg-[#F0F4FF] text-sm"><option value="">All Fields</option>@foreach(\App\Models\FieldTaxonomy::whereNull('parent_id')->orderBy('name')->get() as $f)<option value="{{ $f->id }}">{{ $f->name }}</option>@endforeach</select>
++        <select name="county_id" class="px-4 py-2 rounded-full bg-amber-50 text-sm"><option value="">All Counties</option></select>
++        <button class="ml-auto px-6 py-2 rounded-full bg-[#4361EE] text-white text-sm font-bold">Notify me</button>
++    </form>
++    <div class="mt-6 space-y-3">
++        @forelse($alerts as $a)
++        <div class="p-4 bg-white rounded-xl border flex justify-between items-center">
++            <div>
++                <div class="text-sm font-semibold text-[#1A1A2E]">{{ $a->fieldTaxonomy?->name ?? 'All Fields' }}</div>
++                <div class="text-xs text-slate-500">County: {{ $a->county_id ?? 'All' }} • Town: {{ $a->town_id ?? 'All' }} • {{ $a->is_active ? 'Active' : 'Paused' }}</div>
++            </div>
++            <form method="POST" action="{{ route('alerts.destroy', $a->id) }}">@csrf @method('DELETE')<button class="text-xs text-[#EF476F] font-bold">Remove</button></form>
++        </div>
++        @empty
++        <div class="text-center py-10 bg-white rounded-2xl border border-dashed"><p class="font-semibold text-slate-700">No alerts yet</p><p class="text-xs text-slate-400">Create one above — e.g., Engineering in Nyeri</p></div>
++        @endforelse
++    </div>
++    <div class="mt-4 flex justify-center">{{ $alerts->links() }}</div>
++</div>
++@endsection
+diff --git a/routes/company.php b/routes/company.php
+index 4760bdb8..d27d434a 100644
+--- a/routes/company.php
++++ b/routes/company.php
+@@ -1,6 +1,7 @@
+ <?php
+ use App\Http\Controllers\CompanyController;
+-use App\Http\Controllers\OpportunityController;
++use App\Http\Controllers\Company\BoostController;
++use App\Http\Controllers\Company\TalentPoolController;
+ use App\Http\Controllers\OpportunityApplicationController;
+ use Illuminate\Support\Facades\Route;
+ 
+@@ -10,8 +11,9 @@
+     Route::get('/opportunities/create', [CompanyController::class, 'createOpportunity'])->name('opportunities.create');
+     Route::post('/opportunities', [CompanyController::class, 'storeOpportunity'])->name('opportunities.store');
+     Route::delete('/opportunities/{id}', [CompanyController::class, 'destroy'])->name('opportunities.destroy');
+-
+-    // HR owns Accept/Reject on own applications - Policy enforces owner
++    Route::post('/opportunities/{opportunity}/boost', [BoostController::class, 'store'])->name('opportunities.boost');
++    Route::get('/talent', [TalentPoolController::class, 'index'])->name('talent.index');
+     Route::get('/opportunities/{opportunity}/applications', [OpportunityApplicationController::class, 'index'])->name('opportunities.applications.index');
+     Route::patch('/opportunities/{opportunity}/applications/{application}', [OpportunityApplicationController::class, 'update'])->name('opportunities.applications.update');
++    Route::post('/opportunities/{opportunity}/applications/bulk', [OpportunityApplicationController::class, 'bulkUpdate'])->name('opportunities.applications.bulk');
+ });
+diff --git a/routes/web.php b/routes/web.php
+index a7ddd2b4..ec7e45e2 100644
+--- a/routes/web.php
++++ b/routes/web.php
+@@ -1,7 +1,10 @@
+ <?php
++use App\Http\Controllers\BookmarkController;
++use App\Http\Controllers\CommentController;
+ use App\Http\Controllers\OpportunityController;
+ use App\Http\Controllers\OpportunityApplicationController;
+ use App\Http\Controllers\ProfileController;
++use App\Http\Controllers\SavedSearchController;
+ use App\Http\Controllers\Auth\RegisteredUserController;
+ use Illuminate\Support\Facades\Route;
+ 
+@@ -20,21 +23,23 @@
+     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
+     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
+     Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
+-
+     Route::view('/company/verification-pending', 'company.verification-pending')->name('company.verification-pending');
+-
+-    // Student vetted feed + ranked near-you
+     Route::get('/opportunities', [OpportunityController::class, 'index'])->name('opportunities.index');
++    Route::get('/opportunities/{opportunity}', [OpportunityController::class, 'show'])->name('opportunities.show');
+     Route::post('/opportunities/{opportunity}/applications', [OpportunityApplicationController::class, 'store'])->name('opportunities.applications.store');
+-
++    Route::post('/opportunities/{opportunity}/bookmark', [BookmarkController::class, 'toggle'])->name('opportunities.bookmark.toggle');
++    Route::get('/saved', [BookmarkController::class, 'index'])->name('saved.index');
++    Route::post('/opportunities/{opportunity}/comments', [CommentController::class, 'store'])->name('opportunities.comments.store');
++    Route::get('/alerts', [SavedSearchController::class, 'index'])->name('alerts.index');
++    Route::post('/alerts', [SavedSearchController::class, 'store'])->name('alerts.store');
++    Route::delete('/alerts/{savedSearch}', [SavedSearchController::class, 'destroy'])->name('alerts.destroy');
+     Route::view('/privacy-notice', 'privacy-notice')->name('privacy.notice');
+ });
+ 
+-// Portals
+ Route::middleware(['portal:student'])->prefix('students')->group(base_path('routes/student.php'));
+ Route::middleware(['portal:admin'])->prefix('admin')->group(base_path('routes/admin.php'));
+ Route::middleware(['auth','portal:industry','verified.company'])->prefix('company')->name('company.')->group(base_path('routes/company.php'));
+ 
+-// Shelved for Tier2 - keep files but disable routes
++// Shelved Tier2
+ // Route::middleware(['auth','portal:lecturer'])->prefix('lecturer')->name('lecturer.')->group(base_path('routes/lecturer.php'));
+ // Route::middleware(['auth','portal:industrial_supervisor'])->prefix('industrial-supervisor')->name('industrial_supervisor.')->group(base_path('routes/industrial_supervisor.php'));

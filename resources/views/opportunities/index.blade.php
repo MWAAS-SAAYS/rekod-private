@@ -30,6 +30,14 @@
         </select>
         <span class="ml-auto text-xs text-slate-400 self-center">{{ $opportunities->total() }} verified posts</span>
     </form>
+    <form method="POST" action="{{ route('alerts.store') }}" class="mb-6 flex justify-end">
+        @csrf
+        <input type="hidden" name="field_taxonomy_id" value="{{ request('field_taxonomy_id') }}">
+        <input type="hidden" name="county_id" value="{{ request('county_id') }}">
+        <input type="hidden" name="town_id" value="{{ request('town_id') }}">
+        <button class="px-4 py-2 rounded-full bg-[#1A1A2E] text-white text-xs font-bold">🔔 Notify me for this search</button>
+        <a href="{{ route('alerts.index') }}" class="ml-2 px-4 py-2 rounded-full bg-white border text-xs font-semibold">Manage Alerts</a>
+    </form>
 
     <!-- Instagram+Upwork Feed Grid -->
     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -49,6 +57,7 @@
                         <div class="text-xs text-slate-500 flex items-center gap-1">
                             <span class="w-2 h-2 rounded-full bg-amber-400"></span>
                             {{ $op->county?->name ?? 'Kenya' }} @if($op->town) - {{ $op->town->name }} @endif
+                            @if($op->is_boosted && $op->boosted_until && $op->boosted_until > now()) <span class="ml-1 px-1.5 py-0.5 rounded-full bg-amber-400 text-[#1A1A2E] text-[10px] font-bold">Featured</span> @endif
                             @if(isset($op->near_rank) && $op->near_rank==0) <span class="ml-1 px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-700 text-[10px]">Near you</span> @endif
                         </div>
                     </div>
@@ -80,9 +89,12 @@
             <!-- Action bar - Bookmark/Comment/Send + Apply -->
             <div class="flex items-center justify-between p-4 border-t border-slate-50">
                 <div class="flex items-center gap-3 text-slate-500">
-                    <button onclick="toggleBookmark({{ $op->id }})" class="hover:text-amber-500 flex items-center gap-1 text-xs font-medium">
-                        <span class="text-lg">🔖</span> Save
-                    </button>
+                    <form method="POST" action="{{ route('opportunities.bookmark.toggle', $op->id) }}" class="inline">
+                        @csrf
+                        <button class="hover:text-amber-500 flex items-center gap-1 text-xs font-medium">
+                            <span class="text-lg">🔖</span> Save
+                        </button>
+                    </form>
                     <button class="hover:text-[#4361EE] flex items-center gap-1 text-xs font-medium">
                         <span class="text-lg">💬</span> Q&A
                     </button>
@@ -113,10 +125,6 @@
 </div>
 
 <script>
-function toggleBookmark(id){ alert('Saved — Company sees anonymous count'); }
-function shareOp(id){ 
-    const url = window.location.origin + '/opportunities/' + id;
-    navigator.clipboard.writeText(url); alert('Link copied — send to friend: ' + url);
-}
+function shareOp(id){ const url = window.location.origin + '/opportunities/' + id; navigator.clipboard.writeText(url); alert('Link copied — send to friend: ' + url); }
 </script>
 @endsection
